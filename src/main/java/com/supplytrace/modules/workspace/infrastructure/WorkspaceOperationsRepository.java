@@ -1,0 +1,260 @@
+package com.supplytrace.modules.workspace.infrastructure;
+
+import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.web.PageResponse;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+@RequiredArgsConstructor
+public class WorkspaceOperationsRepository {
+  private final JdbcTemplate jdbc;
+
+  public UUID addCompany(UUID workspace, UUID company) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "insert into workspace_companies(id,workspace_id,company_id,status,joined_at) values"
+            + " (?,?,?,'ACTIVE',current_timestamp)",
+        id,
+        workspace,
+        company);
+    return id;
+  }
+
+  public UUID addMember(UUID participation, UUID company, UUID member, UUID actor) {
+    var existing =
+        jdbc.queryForList(
+            "select id,status from workspace_memberships where workspace_company_id=? and"
+                + " company_membership_id=? for update",
+            participation,
+            member);
+    if (!existing.isEmpty()) {
+      var row = existing.getFirst();
+      if ("ACTIVE".equals(row.get("status")))
+        throw new ConflictException("Employee is already assigned to this workspace.");
+      UUID id = (UUID) row.get("id");
+      jdbc.update("delete from workspace_member_roles where workspace_membership_id=?", id);
+      jdbc.update(
+          "update workspace_memberships set"
+              + " status='ACTIVE',assigned_by=?,assigned_at=current_timestamp where id=?",
+          actor,
+          id);
+      return id;
+    }
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "insert into"
+            + " workspace_memberships(id,workspace_company_id,company_id,company_membership_id,status,assigned_by)"
+            + " values (?,?,?,?,'ACTIVE',?)",
+        id,
+        participation,
+        company,
+        member,
+        actor);
+    return id;
+  }
+
+  public void initializeOwner(UUID participation, UUID company, UUID companyMember, UUID actor) {
+    jdbc.update(
+        "insert into workspace_company_permissions(workspace_company_id,permission_code,granted_by)"
+            + " select ?,code,? from permissions where scope='WORKSPACE' and is_active",
+        participation,
+        actor);
+    UUID member = addMember(participation, company, companyMember, actor), role = UUID.randomUUID();
+    jdbc.update(
+        "insert into workspace_roles(id,workspace_company_id,name,created_by) values"
+            + " (?,?,'Workspace Admin',?)",
+        role,
+        participation,
+        actor);
+    jdbc.update(
+        "insert into workspace_role_permissions(role_id,permission_code) select ?,code from"
+            + " permissions where scope='WORKSPACE' and is_active",
+        role);
+    jdbc.update(
+        "insert into"
+            + " workspace_member_roles(workspace_company_id,workspace_membership_id,role_id,assigned_by)"
+            + " values (?,?,?,?)",
+        participation,
+        member,
+        role,
+        actor);
+  }
+
+  public boolean participating(UUID company, UUID workspace) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "select exists(select 1 from workspace_companies where company_id=? and workspace_id=?"
+                + " and status<>'LEFT')",
+            Boolean.class,
+            company,
+            workspace));
+  }
+
+  public UUID request(UUID workspace, UUID company, UUID actor, String message) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "insert into workspace_join_requests(id,workspace_id,company_id,requested_by,message)"
+            + " values (?,?,?,?,?)",
+        id,
+        workspace,
+        company,
+        actor,
+        message);
+    return id;
+  }
+
+  public Map<String, Object> request(UUID workspace, UUID request, boolean lock) {
+    return one(
+        "select id,company_id,status from workspace_join_requests where workspace_id=? and id=?"
+            + (lock ? " for update" : ""),
+        workspace,
+        request);
+  }
+
+  public UUID approve(UUID workspace, UUID company) {
+    var rows =
+        jdbc.queryForList(
+            "select id,status from workspace_companies where workspace_id=? and company_id=? for"
+                + " update",
+            workspace,
+            company);
+    if (rows.isEmpty()) return addCompany(workspace, company);
+    var old = rows.getFirst();
+    if (!"LEFT".equals(old.get("status")))
+      throw new ConflictException("Company is already participating or suspended.");
+    UUID id = (UUID) old.get("id");
+    jdbc.update(
+        "update workspace_companies set"
+            + " status='ACTIVE',left_at=null,joined_at=current_timestamp,version=version+1 where"
+            + " id=?",
+        id);
+    return id;
+  }
+
+  public void review(UUID request, boolean approved, UUID actor) {
+    jdbc.update(
+        "update workspace_join_requests set status=?,reviewed_by=?,reviewed_at=current_timestamp"
+            + " where id=?",
+        approved ? "APPROVED" : "REJECTED",
+        actor,
+        request);
+  }
+
+  public Map<String, Object> company(UUID workspace, UUID participation) {
+    return one(
+        "select id,company_id,status from workspace_companies where workspace_id=? and id=? for"
+            + " update",
+        workspace,
+        participation);
+  }
+
+  public void ceiling(UUID participation, Set<String> permissions, UUID actor) {
+    jdbc.update(
+        "delete from workspace_company_permissions where workspace_company_id=?", participation);
+    for (String code : permissions)
+      jdbc.update(
+          "insert into"
+              + " workspace_company_permissions(workspace_company_id,permission_code,granted_by)"
+              + " values (?,?,?)",
+          participation,
+          code,
+          actor);
+  }
+
+  public void companyStatus(UUID participation, boolean remove) {
+    jdbc.update(
+        "update workspace_companies set status=?,left_at=case when ? then current_timestamp else"
+            + " null end,version=version+1 where id=?",
+        remove ? "LEFT" : "SUSPENDED",
+        remove,
+        participation);
+    if (remove) {
+      jdbc.update(
+          "update workspace_memberships set status='REVOKED' where workspace_company_id=?",
+          participation);
+      jdbc.update(
+          "delete from workspace_company_permissions where workspace_company_id=?", participation);
+    }
+  }
+
+  public void requireEmployee(UUID company, UUID member) {
+    one(
+        "select id from company_memberships where company_id=? and id=? and status='ACTIVE' and"
+            + " left_at is null for update",
+        company,
+        member);
+  }
+
+  public void revokeMember(UUID participation, UUID member) {
+    var row =
+        one(
+            "select id from workspace_memberships where workspace_company_id=? and id=? for update",
+            participation,
+            member);
+    jdbc.update("update workspace_memberships set status='REVOKED' where id=?", member);
+  }
+
+  public PageResponse<Map<String, Object>> list(UUID company, Pageable page) {
+    return page(
+        "select w.id,w.name,w.description,w.status,w.owner_company_id from workspaces w join"
+            + " workspace_companies wc on wc.workspace_id=w.id where wc.company_id=? and"
+            + " wc.status='ACTIVE' and wc.left_at is null and w.status='ACTIVE' order by"
+            + " w.created_at,w.id",
+        "select count(*) from workspaces w join workspace_companies wc on wc.workspace_id=w.id"
+            + " where wc.company_id=? and wc.status='ACTIVE' and wc.left_at is null and"
+            + " w.status='ACTIVE'",
+        company,
+        page);
+  }
+
+  public PageResponse<Map<String, Object>> companies(UUID workspace, Pageable page) {
+    return page(
+        "select wc.id,wc.company_id,c.name,wc.status,wc.joined_at,wc.left_at from"
+            + " workspace_companies wc join companies c on c.id=wc.company_id where"
+            + " wc.workspace_id=? order by wc.joined_at,wc.id",
+        "select count(*) from workspace_companies where workspace_id=?",
+        workspace,
+        page);
+  }
+
+  public PageResponse<Map<String, Object>> requests(UUID workspace, Pageable page) {
+    return page(
+        "select r.id,r.company_id,c.name,r.status,r.message,r.requested_by,r.created_at from"
+            + " workspace_join_requests r join companies c on c.id=r.company_id where"
+            + " r.workspace_id=? order by r.created_at,r.id",
+        "select count(*) from workspace_join_requests where workspace_id=?",
+        workspace,
+        page);
+  }
+
+  public PageResponse<Map<String, Object>> members(UUID participation, Pageable page) {
+    return page(
+        "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,wm.status from"
+            + " workspace_memberships wm join company_memberships cm on"
+            + " cm.id=wm.company_membership_id join users u on u.id=cm.user_id where"
+            + " wm.workspace_company_id=? order by wm.assigned_at,wm.id",
+        "select count(*) from workspace_memberships where workspace_company_id=?",
+        participation,
+        page);
+  }
+
+  private Map<String, Object> one(String sql, Object... args) {
+    var rows = jdbc.queryForList(sql, args);
+    if (rows.isEmpty()) throw new ResourceNotFoundException("Workspace resource was not found.");
+    return rows.getFirst();
+  }
+
+  private PageResponse<Map<String, Object>> page(String sql, String count, UUID id, Pageable page) {
+    long total = jdbc.queryForObject(count, Long.class, id);
+    return new PageResponse<>(
+        jdbc.queryForList(sql + " limit ? offset ?", id, page.getPageSize(), page.getOffset()),
+        page.getPageNumber(),
+        page.getPageSize(),
+        total,
+        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+  }
+}
