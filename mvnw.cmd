@@ -40,7 +40,15 @@
 @SET __MVNW_ARG0_NAME__=
 @SET MVNW_USERNAME=
 @SET MVNW_PASSWORD=
-@IF NOT "%__MVNW_CMD__%"=="" ("%__MVNW_CMD__%" %*)
+@IF "%__MVNW_CMD__%"=="" GOTO :__MVNW_FAILED__
+@REM Use the Windows short project path when available: native argfiles may lose Vietnamese characters.
+@PUSHD "%~sdp0"
+@IF ERRORLEVEL 1 EXIT /B 1
+@CALL "%__MVNW_CMD__%" %*
+@SET "__MVNW_EXIT_CODE__=%ERRORLEVEL%"
+@POPD
+@EXIT /B %__MVNW_EXIT_CODE__%
+:__MVNW_FAILED__
 @echo Cannot start maven from wrapper >&2 && exit /b 1
 @GOTO :EOF
 : end batch / begin powershell #>
