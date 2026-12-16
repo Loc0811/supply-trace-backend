@@ -1,0 +1,208 @@
+package com.supplytrace.modules.company.infrastructure;
+
+import com.supplytrace.shared.exception.ResourceNotFoundException;
+import com.supplytrace.shared.web.PageResponse;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+@RequiredArgsConstructor
+public class CompanyOperationsRepository {
+  private final JdbcTemplate jdbc;
+
+  public boolean attached(UUID user) {
+    return exists(
+        "select exists(select 1 from company_memberships where user_id=? and left_at is null)",
+        user);
+  }
+
+  public UUID addMember(UUID company, UUID user) {
+    UUID member = UUID.randomUUID();
+    jdbc.update(
+        "insert into company_memberships(id,company_id,user_id,status,joined_at) values"
+            + " (?,?,?,'ACTIVE',current_timestamp)",
+        member,
+        company,
+        user);
+    return member;
+  }
+
+  public void ownerRole(UUID company, UUID member, UUID user) {
+    UUID role = UUID.randomUUID();
+    jdbc.update(
+        "insert into company_roles(id,company_id,name,is_system_default,created_by) values (?,?,"
+            + " 'Company Owner',true,?)",
+        role,
+        company,
+        user);
+    jdbc.update(
+        "insert into company_role_permissions(role_id,permission_code) select ?,p.code from"
+            + " permissions p where p.scope='COMPANY' and p.is_active and not exists(select 1 from"
+            + " permission_bundle_permissions bp where bp.permission_code=p.code)",
+        role);
+    jdbc.update(
+        "insert into company_member_roles(company_id,membership_id,role_id,assigned_by) values"
+            + " (?,?,?,?)",
+        company,
+        member,
+        role,
+        user);
+  }
+
+  public UUID request(UUID company, UUID user, String message) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "insert into company_join_requests(id,company_id,user_id,message) values (?,?,?,?)",
+        id,
+        company,
+        user,
+        message);
+    return id;
+  }
+
+  public Map<String, Object> requestRow(UUID company, UUID request, boolean lock) {
+    return one(
+        "select id,user_id,status from company_join_requests where company_id=? and id=?"
+            + (lock ? " for update" : ""),
+        company,
+        request);
+  }
+
+  public void review(UUID request, String status, UUID actor) {
+    jdbc.update(
+        "update company_join_requests set status=?,reviewed_by=?,reviewed_at=current_timestamp"
+            + " where id=?",
+        status,
+        actor,
+        request);
+  }
+
+  public Map<String, Object> member(UUID company, UUID membership) {
+    return one(
+        "select id,user_id,status,left_at from company_memberships where company_id=? and id=? for"
+            + " update",
+        company,
+        membership);
+  }
+
+  public UUID currentMembership(UUID company, UUID user) {
+    return (UUID)
+        one(
+                "select id from company_memberships where company_id=? and user_id=? and left_at is"
+                    + " null for update",
+                company,
+                user)
+            .get("id");
+  }
+
+  public void memberStatus(UUID member, String status) {
+    jdbc.update(
+        "update company_memberships set status=?,left_at=case when ?='LEFT' then current_timestamp"
+            + " else null end,version=version+1 where id=?",
+        status,
+        status,
+        member);
+    if ("LEFT".equals(status))
+      jdbc.update(
+          "update workspace_memberships set status='REVOKED' where company_membership_id=?",
+          member);
+  }
+
+  public List<Map<String, Object>> bundles(UUID company) {
+    return jdbc.queryForList(
+        "select b.code,b.name,exists(select 1 from company_bundles cb where cb.company_id=? and"
+            + " cb.bundle_id=b.id and cb.disabled_at is null) enabled from permission_bundles b"
+            + " where b.status='ACTIVE' order by b.code",
+        company);
+  }
+
+  public void enable(UUID company, String code, UUID actor) {
+    jdbc.update(
+        "insert into company_bundles(id,company_id,bundle_id,changed_by) select ?,?,id,? from"
+            + " permission_bundles where code=? and status='ACTIVE' and not exists(select 1 from"
+            + " company_bundles cb where cb.company_id=? and cb.bundle_id=permission_bundles.id and"
+            + " cb.disabled_at is null)",
+        UUID.randomUUID(),
+        company,
+        actor,
+        code,
+        company);
+  }
+
+  public void disable(UUID company, String code) {
+    jdbc.update(
+        "update company_bundles set disabled_at=current_timestamp where company_id=? and"
+            + " bundle_id=(select id from permission_bundles where code=?) and disabled_at is null",
+        company,
+        code);
+  }
+
+  public boolean hasOpenWork(UUID company, String bundle) {
+    return switch (bundle) {
+      case "DISTRIBUTION" ->
+          exists(
+              "select exists(select 1 from workspaces where owner_company_id=? and"
+                  + " status<>'ARCHIVED')",
+              company);
+      case "TRANSPORT" ->
+          exists(
+              "select exists(select 1 from trips where carrier_company_id=? and status not in"
+                  + " ('COMPLETED','CANCELLED'))",
+              company);
+      case "SUPPLY" ->
+          exists(
+              """
+              select exists(select 1 from batches where supplier_company_id=? and status not in ('RECEIVED','REJECTED_ON_DELIVERY','CANCELLED'))
+              or exists(select 1 from supply_awards a join supply_orders o on o.id=a.order_id where a.supplier_company_id=? and a.status='ACTIVE' and o.status not in ('COMPLETED','CANCELLED'))
+              """,
+              company,
+              company);
+      default -> true;
+    };
+  }
+
+  public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
+    return page(
+        "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name from"
+            + " company_memberships m join users u on u.id=m.user_id where m.company_id=? order by"
+            + " m.joined_at,m.id",
+        "select count(*) from company_memberships where company_id=?",
+        company,
+        page);
+  }
+
+  public PageResponse<Map<String, Object>> requests(UUID company, Pageable page) {
+    return page(
+        "select"
+            + " r.id,r.user_id,r.message,r.status,r.created_at,r.reviewed_by,r.reviewed_at,u.full_name"
+            + " from company_join_requests r join users u on u.id=r.user_id where r.company_id=?"
+            + " order by r.created_at,r.id",
+        "select count(*) from company_join_requests where company_id=?",
+        company,
+        page);
+  }
+
+  private PageResponse<Map<String, Object>> page(
+      String sql, String count, UUID company, Pageable page) {
+    long total = jdbc.queryForObject(count, Long.class, company);
+    return new PageResponse<>(
+        jdbc.queryForList(sql + " limit ? offset ?", company, page.getPageSize(), page.getOffset()),
+        page.getPageNumber(),
+        page.getPageSize(),
+        total,
+        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+  }
+
+  private Map<String, Object> one(String sql, Object... args) {
+    var rows = jdbc.queryForList(sql, args);
+    if (rows.isEmpty()) throw new ResourceNotFoundException("Company resource was not found.");
+    return rows.getFirst();
+  }
+
+  private boolean exists(String sql, Object... args) {
+    return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, args));
+  }
+}

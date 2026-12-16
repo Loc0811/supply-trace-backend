@@ -1,0 +1,203 @@
+package com.supplytrace.modules.company.application;
+
+import com.supplytrace.modules.access.application.AuthorizationService;
+import com.supplytrace.modules.company.api.CompanyDtos.*;
+import com.supplytrace.modules.company.domain.*;
+import com.supplytrace.modules.company.infrastructure.*;
+import com.supplytrace.modules.identity.application.*;
+import com.supplytrace.shared.audit.AuditLogService;
+import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.web.PageResponse;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.*;
+
+@Service
+@RequiredArgsConstructor
+public class CompanyService {
+  private final CompanyRepository companies;
+  private final CompanyOperationsRepository operations;
+  private final CurrentActorProvider actors;
+  private final IdentityService identity;
+  private final AuthorizationService authz;
+  private final AuditLogService audit;
+  private final OutboxService outbox;
+
+  @Transactional
+  public View create(Create input) {
+    UUID user = actors.current().userId();
+    identity.lockActiveUser(user);
+    if (operations.attached(user))
+      throw new ConflictException("An account can belong to only one company.");
+    Company company = companies.saveAndFlush(new Company(input.name(), input.taxCode(), user));
+    UUID member = operations.addMember(company.getId(), user);
+    operations.ownerRole(company.getId(), member, user);
+    audit.record(
+        user, company.getId(), null, "COMPANY_CREATED", "COMPANY", company.getId(), Map.of());
+    return view(company);
+  }
+
+  @Transactional(readOnly = true)
+  public View get(UUID company) {
+    return view(
+        companies
+            .findById(company)
+            .orElseThrow(() -> new ResourceNotFoundException("Company was not found.")));
+  }
+
+  @Transactional
+  public View update(UUID id, Update input) {
+    var company = lock(id);
+    String old = company.getName();
+    if (input.name() != null && input.name().isBlank())
+      throw new BusinessRuleException("Company name must not be blank.");
+    company.update(input.name(), input.taxCode());
+    if (!old.equals(company.getName()))
+      outbox.enqueue(
+          "COMPANY",
+          id,
+          "domain.events",
+          "COMPANY_RENAMED",
+          Map.of("companyId", id, "name", company.getName()));
+    audit.record(actors.current().userId(), id, null, "COMPANY_UPDATED", "COMPANY", id, Map.of());
+    return view(company);
+  }
+
+  @Transactional
+  public RequestCreated requestJoin(UUID company, Join input) {
+    UUID user = actors.current().userId();
+    identity.lockActiveUser(user);
+    lock(company);
+    if (operations.attached(user))
+      throw new ConflictException("Leave the current company before requesting to join another.");
+    UUID request = operations.request(company, user, input.message());
+    audit.record(
+        user, company, null, "COMPANY_JOIN_REQUESTED", "COMPANY_JOIN_REQUEST", request, Map.of());
+    return new RequestCreated(request, "PENDING");
+  }
+
+  @Transactional
+  public void review(UUID company, UUID request, boolean approve) {
+    var initial = operations.requestRow(company, request, false);
+    UUID candidate = (UUID) initial.get("user_id");
+    if (approve) identity.lockActiveUser(candidate);
+    lock(company);
+    var row = operations.requestRow(company, request, true);
+    if (!"PENDING".equals(row.get("status")))
+      throw new ConflictException("Join request is no longer pending.");
+    if (approve) {
+      if (operations.attached(candidate))
+        throw new ConflictException("Applicant already belongs to a company.");
+      operations.addMember(company, candidate);
+    }
+    operations.review(request, approve ? "APPROVED" : "REJECTED", actors.current().userId());
+    audit.record(
+        actors.current().userId(),
+        company,
+        null,
+        approve ? "COMPANY_JOIN_APPROVED" : "COMPANY_JOIN_REJECTED",
+        "COMPANY_JOIN_REQUEST",
+        request,
+        Map.of());
+    if (approve)
+      outbox.enqueue(
+          "COMPANY",
+          company,
+          "domain.events",
+          "COMPANY_MEMBER_JOINED",
+          Map.of("userId", candidate));
+  }
+
+  @Transactional
+  public void memberStatus(UUID company, UUID membership, boolean active) {
+    var c = lock(company);
+    var member = operations.member(company, membership);
+    if (c.getOwnerUserId().equals(member.get("user_id")))
+      throw new BusinessRuleException("Company owner cannot be suspended.");
+    if (member.get("left_at") != null)
+      throw new ConflictException("Former employees must submit a new join request.");
+    operations.memberStatus(membership, active ? "ACTIVE" : "SUSPENDED");
+    audit.record(
+        actors.current().userId(),
+        company,
+        null,
+        active ? "MEMBER_REACTIVATED" : "MEMBER_SUSPENDED",
+        "COMPANY_MEMBERSHIP",
+        membership,
+        Map.of());
+  }
+
+  @Transactional
+  public void leave(UUID company) {
+    UUID user = actors.current().userId();
+    identity.lockActiveUser(user);
+    var c = lock(company);
+    if (c.getOwnerUserId().equals(user))
+      throw new BusinessRuleException("Transfer ownership before leaving the company.");
+    operations.memberStatus(operations.currentMembership(company, user), "LEFT");
+    audit.record(user, company, null, "COMPANY_LEFT", "COMPANY", company, Map.of());
+  }
+
+  @Transactional
+  public void bundle(UUID company, String code, boolean enabled) {
+    lock(company);
+    if (!Set.of("SUPPLY", "TRANSPORT", "DISTRIBUTION").contains(code))
+      throw new BusinessRuleException("Unknown business bundle.");
+    if (!enabled && operations.hasOpenWork(company, code))
+      throw new BusinessRuleException("This bundle still has active business operations.");
+    if (enabled) operations.enable(company, code, actors.current().userId());
+    else operations.disable(company, code);
+    audit.record(
+        actors.current().userId(),
+        company,
+        null,
+        enabled ? "BUNDLE_ENABLED" : "BUNDLE_DISABLED",
+        "COMPANY",
+        company,
+        Map.of("bundle", code));
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> bundles(UUID company) {
+    return operations.bundles(company);
+  }
+
+  @Transactional(readOnly = true)
+  public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
+    return operations.members(company, page);
+  }
+
+  @Transactional(readOnly = true)
+  public PageResponse<Map<String, Object>> requests(UUID company, Pageable page) {
+    return operations.requests(company, page);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockForWorkspaceCreation(UUID company) {
+    lock(company);
+    authz.require(authz.canCompany(company, "COMPANY:workspace.create"));
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockActiveCompany(UUID company) {
+    lock(company);
+  }
+
+  private Company lock(UUID id) {
+    var company =
+        companies
+            .lockById(id)
+            .orElseThrow(() -> new ResourceNotFoundException("Company was not found."));
+    if (company.getStatus() != CompanyStatus.ACTIVE)
+      throw new BusinessRuleException("Company is not active.");
+    return company;
+  }
+
+  private View view(Company c) {
+    return new View(
+        c.getId(), c.getName(), c.getTaxCode(), c.getOwnerUserId(), c.getStatus().name());
+  }
+}
