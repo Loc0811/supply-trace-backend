@@ -1,62 +1,202 @@
-# Supply Trace Backend — Sprint 0
+# Supply Trace Backend
 
-Java 21 / Spring Boot **4.0.10**, Maven Wrapper **3.9.12**, springdoc **3.0.3**.
-Source of business design: `../DESIGN_MASTER_PLAN_V2.md`; this user-selected Boot 4 stack supersedes its Boot 3.4 dependency table.
+Backend quản lý tài khoản, doanh nghiệp và không gian cộng tác cho hệ thống chuỗi cung ứng, truy xuất nguồn gốc nông sản/thực phẩm. Dự án tập trung dữ liệu trên PostgreSQL, hỗ trợ phân quyền theo phạm vi và phối hợp giữa các bên cung cấp, phân phối, vận chuyển.
 
-## Run locally (Windows)
+## Tính năng chính (Features)
 
-1. Start Docker Desktop in Linux-container mode. Install Java 21.
-2. Copy `.env.example` to `.env` if absent; replace all placeholder secrets. An ignored `.env` with generated local credentials was created during setup; retrieve local MinIO credentials there, never commit it.
-3. Run `./scripts/start-infra.ps1` (or `docker compose up -d`; the two init services exit 0 on success). Use `-DockerCommand '<absolute docker.exe path>'` if Docker is not in PATH.
-4. Run `./mvnw.cmd test` — uses fresh PostgreSQL/Kafka/Redis Testcontainers, not your development DB.
-5. Run `./mvnw.cmd spring-boot:run` from the project root.
+- Đăng ký, đăng nhập bằng email/mật khẩu; JWT access token, refresh rotation, phát hiện sử dụng lại token và đăng xuất.
+- Quản lý công ty, yêu cầu gia nhập, nhân viên và các gói chức năng kinh doanh.
+- Quản lý workspace, đối tác tham gia, nhân viên được phân công và trần quyền của từng đối tác.
+- RBAC ở ba phạm vi hệ thống, công ty, workspace; quyết định quyền dựa trên trạng thái hiện tại trong PostgreSQL.
+- Audit log, idempotency cho các lệnh tạo quan trọng và phát sự kiện Kafka bằng Transactional Outbox.
+- REST API có validation, phân trang, lỗi chuẩn; Swagger UI và healthcheck để tích hợp/vận hành.
 
-| Service | Local endpoint |
+## Công nghệ sử dụng (Tech Stack)
+
+| Nhóm | Công nghệ |
+|---|---|
+| Ngôn ngữ và build | Java 21, Maven Wrapper |
+| Backend | Spring Boot 4.0.10, Spring Web MVC, Validation, Spring Security |
+| Dữ liệu | PostgreSQL 16, Spring Data JPA/Hibernate, Flyway |
+| Cache và sự kiện | Redis 7, Apache Kafka 3.9 chạy KRaft |
+| Xác thực | Nimbus JOSE/JWT, BCrypt |
+| Lưu trữ object | MinIO cho local, Cloudflare R2 qua AWS S3 SDK v2 |
+| Thư viện tích hợp | Lombok, Jackson 3, JTS, ZXing, Spring WebSocket/STOMP |
+| Tài liệu và vận hành | springdoc-openapi 3.0.3, Swagger UI, Spring Boot Actuator, Docker Compose |
+
+## Yêu cầu hệ thống (Prerequisites)
+
+- JDK **21**; kiểm tra bằng `java -version`.
+- Git để tải và quản lý mã nguồn.
+- Docker Desktop đang chạy ở chế độ **Linux containers**, có Docker Compose v2.
+- PowerShell trên Windows để dùng script `scripts/start-infra.ps1`; các lệnh bên dưới viết cho PowerShell.
+- Kết nối mạng để tải Maven/dependency và build image MinIO lần đầu. Dockerfile dùng mã nguồn MinIO/mc chính thức đã ghim phiên bản.
+- Các cổng mặc định `8080`, `5432`, `6379`, `9092`, `9000`, `9001` còn trống hoặc được đổi bằng biến môi trường.
+
+Không cần cài Maven, PostgreSQL, Redis, Kafka hoặc MinIO riêng trên máy: Maven Wrapper và Docker Compose đã được cung cấp.
+
+## Hướng dẫn cài đặt (Installation)
+
+### 1. Tải mã nguồn
+
+```powershell
+git clone https://github.com/Loc0811/supply-trace-backend.git
+cd supply-trace-backend
+```
+
+Nếu đã có checkout, mở terminal tại thư mục chứa `pom.xml`.
+
+### 2. Tạo cấu hình local
+
+```powershell
+# Chỉ sao chép nếu chưa có .env, tránh ghi đè cấu hình đang dùng.
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
+}
+```
+
+Điền credential local và `APP_JWT_SECRET` theo bảng bên dưới. `.env` được Git bỏ qua; không đưa credential thật vào README, source code hoặc commit.
+
+### 3. Tải dependency và đóng gói
+
+```powershell
+./mvnw.cmd -B '-Dmaven.test.skip=true' package
+```
+
+Maven tự tải dependency từ `pom.xml` và tạo JAR trong `target/`. Lệnh này bỏ qua test, phù hợp quy trình kiểm chứng hiện tại của dự án.
+
+## Cấu hình môi trường (Environment Variables)
+
+Backend đọc file `.env` tại thư mục chạy; Docker Compose dùng cùng file để cấu hình các dịch vụ. Bắt đầu từ [.env.example](.env.example). Các giá trị trong cột mặc định bên dưới chỉ là cấu hình công khai, không phải credential thật.
+
+### PostgreSQL và Redis
+
+| Biến | Bắt buộc | Ý nghĩa / mặc định |
+|---|---|---|
+| `DB_NAME` | Có khi chạy Compose | Tên database; dùng nhất quán giữa Compose và backend. |
+| `DB_USER` | Có khi chạy Compose | Tài khoản PostgreSQL do bạn cấu hình. |
+| `DB_PASSWORD` | Có | Mật khẩu PostgreSQL do bạn tự đặt; không dùng placeholder. |
+| `DB_HOST` | Không | Host PostgreSQL cho backend; mặc định `localhost`. |
+| `DB_PORT` | Không | Cổng PostgreSQL trên máy host; mặc định `5432`. |
+| `REDIS_HOST` | Không | Host Redis cho backend; mặc định `localhost`. |
+| `REDIS_PORT` | Không | Cổng Redis; mặc định `6379`. |
+
+### Kafka và Outbox
+
+| Biến | Bắt buộc | Ý nghĩa / mặc định |
+|---|---|---|
+| `KAFKA_PORT` | Không | Cổng Kafka dành cho backend chạy ngoài Docker; mặc định `9092`. |
+| `KAFKA_BOOTSTRAP_SERVERS` | Không | Ghi đè danh sách broker; mặc định `localhost:<KAFKA_PORT>`. |
+| `APP_OUTBOX_ENABLED` | Không | Bật/tắt worker phát outbox; mặc định `true`. |
+| `APP_OUTBOX_POLL_DELAY_MS` | Không | Khoảng nghỉ giữa các vòng poll, tính bằng mili giây; mặc định `1000`. |
+
+### MinIO / Cloudflare R2
+
+| Biến | Bắt buộc | Ý nghĩa / mặc định |
+|---|---|---|
+| `MINIO_API_PORT` | Không | Cổng S3 API local; mặc định `9000`. |
+| `MINIO_CONSOLE_PORT` | Không | Cổng MinIO Console; mặc định `9001`. |
+| `S3_ENDPOINT` | Có | Endpoint MinIO hoặc R2; local thường dùng `http://localhost:9000`. Đổi đồng bộ khi thay cổng API MinIO. |
+| `S3_REGION` | Có | Region của S3-compatible service; MinIO local `us-east-1`, R2 `auto`. |
+| `S3_BUCKET` | Có | Tên bucket; local init tạo bucket `supply-trace`, nên giữ cùng tên hoặc chuẩn bị bucket tương ứng. |
+| `S3_ACCESS_KEY` | Có | Access key MinIO/R2; không điền giá trị thật vào tài liệu. |
+| `S3_SECRET_KEY` | Có | Secret key MinIO/R2; không điền giá trị thật vào tài liệu. |
+| `S3_PATH_STYLE` | Không | Kiểu địa chỉ S3; local `true`, cấu hình mẫu R2 dùng `false`. |
+
+Bucket phải tồn tại và credential phải truy cập được bucket. Chuyển sang R2 cần dùng endpoint, credential và bucket của tài khoản R2; các dịch vụ local còn lại không thay đổi.
+
+### Xác thực và bootstrap admin
+
+| Biến | Bắt buộc | Ý nghĩa / mặc định |
+|---|---|---|
+| `APP_JWT_SECRET` | Có | Khóa HS256 ngẫu nhiên, ít nhất **32 byte UTF-8**; không có secret mặc định. |
+| `APP_JWT_ACCESS_TTL` | Không | Thời hạn access token theo ISO-8601 Duration; mặc định `PT15M`. |
+| `APP_JWT_REFRESH_TTL` | Không | Thời hạn refresh token; mặc định `PT168H`, phải lớn hơn access TTL. |
+| `APP_BOOTSTRAP_ADMIN_EMAIL` | Không | Email admin cần khởi tạo; để rỗng nếu không dùng bootstrap. |
+| `APP_BOOTSTRAP_ADMIN_PASSWORD` | Không | Password bootstrap do bạn đặt, tối thiểu 12 ký tự và tối đa 72 byte UTF-8; chỉ cấu hình cùng email bootstrap. |
+
+Bootstrap chỉ tạo user và gán quyền khi email chưa tồn tại; không đổi mật khẩu/nâng quyền user đã có. Sau khi khởi tạo xong, có thể bỏ cấu hình password bootstrap khỏi môi trường chạy thông thường.
+
+### Server và tích hợp bổ sung
+
+| Biến | Bắt buộc | Ý nghĩa / mặc định |
+|---|---|---|
+| `SERVER_ADDRESS` | Không | Địa chỉ bind backend; mặc định `127.0.0.1`. Dùng `0.0.0.0` khi chủ động mở demo LAN. |
+| `SERVER_PORT` | Không | Cổng HTTP backend; mặc định `8080`. |
+| `ANTHROPIC_API_KEY` | Không | Biến dự phòng cho tích hợp trích xuất tài liệu AI; để rỗng khi không sử dụng. |
+
+Các biến host/server có thể bổ sung vào `.env` dù không liệt kê sẵn trong template.
+
+## Cách sử dụng (Usage)
+
+### 1. Chạy hạ tầng local
+
+Bật Docker Desktop trước, sau đó:
+
+```powershell
+./scripts/start-infra.ps1
+```
+
+Script chạy PostgreSQL, Redis, Kafka, MinIO; chờ healthcheck và khởi tạo topic/bucket. Nếu Docker CLI chưa có trong PATH, script có hỗ trợ tìm bản Docker Desktop theo người dùng hoặc nhận đường dẫn:
+
+```powershell
+./scripts/start-infra.ps1 -DockerCommand '<duong-dan-tuyet-doi-den-docker.exe>'
+```
+
+### 2. Chạy backend
+
+```powershell
+./mvnw.cmd spring-boot:run
+```
+
+Hoặc chạy JAR đã đóng gói:
+
+```powershell
+java -jar target/supply-trace-backend-0.0.1-SNAPSHOT.jar
+```
+
+Chỉ chọn một cách chạy tại một thời điểm. Nếu cổng 8080 đang được sử dụng, kiểm tra đúng tiến trình trước khi dừng hoặc đổi `SERVER_PORT`.
+
+### 3. Mở API và kiểm tra dịch vụ
+
+| Dịch vụ | Địa chỉ local mặc định |
 |---|---|
 | Swagger UI | http://localhost:8080/swagger-ui/index.html |
-| OpenAPI | http://localhost:8080/v3/api-docs |
-| Health | http://localhost:8080/actuator/health |
-| PostgreSQL | localhost:5432 / DB_NAME / DB_USER from .env |
-| Redis | localhost:6379 |
-| Kafka | localhost:9092 (inside Compose: kafka:19092) |
-| MinIO S3 | http://localhost:9000 |
+| OpenAPI JSON | http://localhost:8080/v3/api-docs |
+| Healthcheck | http://localhost:8080/actuator/health |
 | MinIO Console | http://localhost:9001 |
+| MinIO S3 API | http://localhost:9000 |
 
-All published infrastructure ports bind to 127.0.0.1. Change host ports in `.env` if another application uses them. Images alone do not occupy ports; running containers/processes do.
+```powershell
+Invoke-RestMethod -Uri http://localhost:8080/actuator/health
+```
 
-## Dependencies
+Trên Swagger UI, gọi `/api/v1/auth/register`, sau đó `/api/v1/auth/login`. Dùng **accessToken** với nút **Authorize** để gọi các API cần xác thực; refresh token chỉ dùng tại `/api/v1/auth/refresh`.
 
-- Spring Security + OAuth2 Resource Server supplies Nimbus JOSE/JWT. Authentication/RBAC endpoints belong to Sprint 1; Sprint 0 permits only GET Swagger/OpenAPI/health and denies all other paths. There is no default login.
-- AWS SDK v2 BOM 2.60.3 / S3 + presigner, JTS 1.20.0 + GeoJSON reader, ZXing core/javase 3.5.4.
-- Springdoc stays exactly 3.0.3 per request.
-- Existing Boot 4 Flyway starter/PostgreSQL module, Lombok and Testcontainers are retained.
+Ví dụ gọi API với access token đang giữ trong bộ nhớ:
 
-## Local storage
+```powershell
+$loginBody = @{
+    email = '<email-da-dang-ky>'
+    password = '<mat-khau-cua-ban>'
+} | ConvertTo-Json
 
-MinIO upstream old images/binaries returned denied/gone during setup. `infra/minio/Dockerfile*` builds the pinned official MinIO/mc release sources locally, without third-party forks. Initial build needs network and time; subsequent starts reuse local images. Local historical releases are for the isolated demo, not a production-security endorsement.
+$session = Invoke-RestMethod -Uri http://localhost:8080/api/v1/auth/login `
+    -Method Post -ContentType 'application/json' -Body $loginBody
 
-Bucket `supply-trace` is private. To use R2 set S3_ENDPOINT, S3_REGION=auto, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY and the compatible path-style configuration in `.env`; verify against the real R2 account before deployment. Do not put signed URLs in DB.
+$headers = @{ Authorization = 'Bearer ' + $session.accessToken }
+Invoke-RestMethod -Uri http://localhost:8080/api/v1/auth/me -Headers $headers
+```
 
-## Database
+Trong ví dụ, `$session` là kết quả JSON từ API login; không in token ra log hay commit vào repository.
 
-- V1 creates **65 core tables** with FK/composite FK, checks, partial unique indexes and critical receipt/source guards.
-- V2 seeds **36 permissions**, 3 business bundles, 6 units and 63 historical demo areas. Common COMPANY permissions are not tied to business bundles. SYSTEM_ADMIN role is seeded, but no privileged user or password is created.
-- `account_tokens` and `ownership_transfer_requests` remain Sprint 6.
-- V3 adds the mapping approver FK and ACTIVE/INACTIVE checks on system/company/workspace roles and activity types; applied V1/V2 are unchanged.
-- Hibernate uses `ddl-auto: validate`; Flyway clean is disabled.
-- DB constraints do not replace Sprint 1–4 authorization/state-machine/locking logic.
-- `outbox_events.seq_id` is an insertion sequence, **not** commit order or a cross-publisher ordering guarantee. Per-aggregate publication/consumer version checks remain later work.
+### 4. Dừng ứng dụng
 
-## Geography
+- Nhấn `Ctrl+C` tại terminal backend.
+- Nếu Docker CLI có trong PATH, dừng hạ tầng và giữ volume bằng:
 
-See `src/main/resources/geo/README.md` and bundled upstream metadata/citation. The dataset is explicitly a historical 63-area demo, not current administrative geography. JTS index is built at startup and validated; no unmeasured <1ms guarantee is claimed.
+```powershell
+docker compose down
+```
 
-## Topics and local persistence
-
-`domain.events`, `gps.telemetry`, `ai.extraction`, and corresponding `.dlt` topics are created with 3 partitions and replication factor 1. This is single-node local infrastructure, not HA. PostgreSQL/Kafka/MinIO use project-owned named volumes; Redis is disposable cache.
-
-Use `docker compose down` to stop while preserving volumes. `docker compose down -v` deletes project data and should only be used intentionally. Existing unrelated Docker volumes were preserved.
-
-## Scope
-
-This milestone supplies infrastructure, migrations, dependency wiring, safe HTTP defaults, health and GeoJSON loading. No business/auth/GPS worker/WebSocket flow is claimed implemented. Check `docs/sprint-0.md` for verification evidence and remaining work.
+Kế hoạch triển khai, task, branch, commit và bằng chứng từng giai đoạn nằm trong [Sprint 0](docs/sprint0.md) và [Sprint 1](docs/sprint1.md).
