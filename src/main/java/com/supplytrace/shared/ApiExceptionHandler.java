@@ -10,15 +10,70 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    ProblemDetail invalidDto(MethodArgumentNotValidException ex) {
-        var problem=ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,"Request validation failed.");
-        problem.setProperty("errors",ex.getBindingResult().getFieldErrors().stream()
-            .map(e -> java.util.Map.of("field",e.getField(),"message",e.getDefaultMessage()==null?"Invalid value":e.getDefaultMessage())).toList());
-        return problem;
-    }
-    @ExceptionHandler({ConstraintViolationException.class,HttpMessageNotReadableException.class})
-    ProblemDetail malformedRequest(Exception ex) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,"Invalid request content.");
-    }
+  @ExceptionHandler(com.supplytrace.shared.exception.DomainException.class)
+  ProblemDetail domain(com.supplytrace.shared.exception.DomainException ex) {
+    var problem = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
+    String id = org.slf4j.MDC.get("correlationId");
+    if (id != null) problem.setProperty("correlationId", id);
+    return problem;
+  }
+
+  @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+  ProblemDetail denied(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "Access is denied.");
+  }
+
+  @ExceptionHandler(org.springframework.security.core.AuthenticationException.class)
+  ProblemDetail unauthorized(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Authentication is required.");
+  }
+
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  ProblemDetail invalidDto(MethodArgumentNotValidException ex) {
+    var problem =
+        ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Request validation failed.");
+    problem.setProperty(
+        "errors",
+        ex.getBindingResult().getFieldErrors().stream()
+            .map(
+                e ->
+                    java.util.Map.of(
+                        "field",
+                        e.getField(),
+                        "message",
+                        e.getDefaultMessage() == null ? "Invalid value" : e.getDefaultMessage()))
+            .toList());
+    return problem;
+  }
+
+  @ExceptionHandler({ConstraintViolationException.class, HttpMessageNotReadableException.class})
+  ProblemDetail malformedRequest(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid request content.");
+  }
+
+  @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+  ProblemDetail integrity(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(
+        HttpStatus.CONFLICT, "The operation conflicts with existing data.");
+  }
+
+  @ExceptionHandler(
+      org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+  ProblemDetail invalidParameter(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid request parameter.");
+  }
+
+  @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+  ProblemDetail missingEndpoint(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Resource was not found.");
+  }
+
+  @ExceptionHandler({
+    org.springframework.dao.PessimisticLockingFailureException.class,
+    org.springframework.dao.OptimisticLockingFailureException.class
+  })
+  ProblemDetail concurrentChange(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(
+        HttpStatus.CONFLICT, "Concurrent data change; retry the request.");
+  }
 }
