@@ -34,6 +34,8 @@ spring:
     admin:
       fail-fast: true
     producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
       properties:
         enable.idempotence: true
@@ -66,6 +68,15 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 app:
+  outbox:
+    enabled: ${APP_OUTBOX_ENABLED:true}
+    poll-delay-ms: ${APP_OUTBOX_POLL_DELAY_MS:1000}
+  auth:
+    jwt-secret: ${APP_JWT_SECRET:}
+    access-ttl: ${APP_JWT_ACCESS_TTL:PT15M}
+    refresh-ttl: ${APP_JWT_REFRESH_TTL:PT168H}
+    bootstrap-admin-email: ${APP_BOOTSTRAP_ADMIN_EMAIL:}
+    bootstrap-admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
   kafka:
     health-enabled: true
   storage:

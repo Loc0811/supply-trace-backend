@@ -1,30 +1,105 @@
 package com.supplytrace.config;
 
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpMethod;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.supplytrace.modules.identity.infrastructure.SessionValidationFilter;
+import com.supplytrace.shared.web.SecurityProblemWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.*;
+import org.springframework.http.*;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
+@EnableMethodSecurity
+@EnableConfigurationProperties(AuthProperties.class)
 public class SecurityConfiguration {
-    @Bean SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .httpBasic(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable)
-            .authorizeHttpRequests(a -> a
-                .requestMatchers(HttpMethod.GET,"/v3/api-docs/**","/swagger-ui/**","/swagger-ui.html","/actuator/health","/actuator/health/**").permitAll()
-                .anyRequest().denyAll())
-            .exceptionHandling(e -> e.authenticationEntryPoint((request,response,error) -> {
-                response.setStatus(401); response.setContentType("application/problem+json");
-                response.getWriter().write("{\"type\":\"about:blank\",\"title\":\"Unauthorized\",\"status\":401,\"detail\":\"Authentication is required.\"}");
-            })).build();
-    }
-    // Sprint 1 supplies real JWT authentication; no generated/default login is enabled in Sprint 0.
-    @Bean UserDetailsService userDetailsService() {
-        return username -> { throw new UsernameNotFoundException("Authentication is not enabled in Sprint 0"); };
-    }
+  @Bean
+  PasswordEncoder passwordEncoder() {
+    return new BCryptPasswordEncoder(12);
+  }
+
+  @Bean
+  JwtEncoder jwtEncoder(AuthProperties p) {
+    return new NimbusJwtEncoder(
+        new ImmutableSecret<>(
+            new SecretKeySpec(p.jwtSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256")));
+  }
+
+  @Bean
+  JwtDecoder jwtDecoder(AuthProperties p) {
+    var decoder =
+        NimbusJwtDecoder.withSecretKey(
+                new SecretKeySpec(p.jwtSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256"))
+            .macAlgorithm(MacAlgorithm.HS256)
+            .build();
+    decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("supply-trace"));
+    return decoder;
+  }
+
+  @Bean
+  FilterRegistrationBean<SessionValidationFilter> disableServletSessionFilter(
+      SessionValidationFilter filter) {
+    var registration = new FilterRegistrationBean<>(filter);
+    registration.setEnabled(false);
+    return registration;
+  }
+
+  @Bean
+  SecurityFilterChain securityFilterChain(
+      HttpSecurity http, SessionValidationFilter sessionFilter, SecurityProblemWriter errors)
+      throws Exception {
+    var unauthorized =
+        (org.springframework.security.web.AuthenticationEntryPoint)
+            (request, response, error) -> errors.write(response, HttpStatus.UNAUTHORIZED);
+    var forbidden =
+        (org.springframework.security.web.access.AccessDeniedHandler)
+            (request, response, error) -> errors.write(response, HttpStatus.FORBIDDEN);
+    return http.csrf(AbstractHttpConfigurer::disable)
+        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .httpBasic(AbstractHttpConfigurer::disable)
+        .formLogin(AbstractHttpConfigurer::disable)
+        .authorizeHttpRequests(
+            a ->
+                a.requestMatchers(
+                        HttpMethod.GET,
+                        "/v3/api-docs/**",
+                        "/swagger-ui/**",
+                        "/swagger-ui.html",
+                        "/actuator/health",
+                        "/actuator/health/**")
+                    .permitAll()
+                    .requestMatchers(
+                        HttpMethod.POST,
+                        "/api/v1/auth/register",
+                        "/api/v1/auth/login",
+                        "/api/v1/auth/refresh")
+                    .permitAll()
+                    .anyRequest()
+                    .authenticated())
+        .oauth2ResourceServer(
+            o ->
+                o.jwt(
+                        j ->
+                            j.jwtAuthenticationConverter(
+                                jwt -> new JwtAuthenticationToken(jwt, List.of())))
+                    .authenticationEntryPoint(unauthorized)
+                    .accessDeniedHandler(forbidden))
+        .addFilterAfter(sessionFilter, BearerTokenAuthenticationFilter.class)
+        .exceptionHandling(
+            e -> e.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
+        .build();
+  }
 }
