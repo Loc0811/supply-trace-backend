@@ -153,16 +153,50 @@ public class AccessQueryRepository {
 
   public boolean tripOrganizer(UUID trip, UUID company, boolean supplierArranged) {
     return yes(
-        """
-        select exists(select 1 from trips
-        where id=? and organizer_company_id=? and status not in ('COMPLETED','CANCELLED')
-        and ((? and pickup_supplier_company_id=organizer_company_id)
-          or (not ? and pickup_supplier_company_id<>organizer_company_id)))
-        """,
+"""
+select exists(select 1 from trips t where t.id=? and t.organizer_company_id=? and t.status not in ('COMPLETED','CANCELLED') and
+(t.organizer_company_id=t.pickup_supplier_company_id or (not ? and not exists(select 1 from trip_batches tb join batches b on b.id=tb.batch_id join supply_orders o on o.id=b.order_id where tb.trip_id=t.id and tb.released_at is null and o.shipping_responsibility<>'BUYER_PICKUP'))))
+""",
         trip,
         company,
-        supplierArranged,
         supplierArranged);
+  }
+
+  public boolean tripCompany(UUID trip, UUID company, String role) {
+    return yes(
+        "select exists(select 1 from trips where id=? and "
+            + (role.equals("ORGANIZER") ? "organizer_company_id" : "carrier_company_id")
+            + "=?)",
+        trip,
+        company);
+  }
+
+  public boolean tripDriverAt(UUID trip, UUID company, UUID member, String state) {
+    return yes(
+"""
+select exists(select 1 from trips t join trip_assignments a on a.trip_id=t.id and a.ended_at is null join company_memberships m on m.id=a.driver_membership_id and m.status='ACTIVE' and m.left_at is null where t.id=? and t.carrier_company_id=? and a.carrier_company_id=t.carrier_company_id and a.driver_membership_id=? and t.status=? and (t.selection_method='INTERNAL' or exists(select 1 from transport_awards w where w.trip_id=t.id and w.transporter_company_id=t.carrier_company_id and w.status='ACTIVE')))
+""",
+        trip,
+        company,
+        member,
+        state);
+  }
+
+  public boolean tripDriverView(UUID trip, UUID member) {
+    return yes(
+        "select exists(select 1 from trip_assignments a join trips t on t.id=a.trip_id where"
+            + " a.trip_id=? and a.driver_membership_id=? and (a.ended_at is null or"
+            + " (t.status='COMPLETED' and a.ended_at=t.completed_at)))",
+        trip,
+        member);
+  }
+
+  public boolean workspaceTripPending(UUID trip, UUID workspace) {
+    return yes(
+        "select exists(select 1 from trip_stops where trip_id=? and workspace_id=? and status in"
+            + " ('PENDING','ARRIVED'))",
+        trip,
+        workspace);
   }
 
   public boolean tripCarrier(UUID trip, UUID company) {
@@ -174,18 +208,6 @@ public class AccessQueryRepository {
         """,
         trip,
         company);
-  }
-
-  public boolean tripDriver(UUID trip, UUID company, UUID member) {
-    return yes(
-        """
-        select exists(select 1 from trips t join trip_assignments a on a.trip_id=t.id and a.ended_at is null
-        where t.id=? and t.carrier_company_id=? and a.carrier_company_id=t.carrier_company_id
-        and a.driver_membership_id=? and t.status='IN_TRANSIT' and (t.selection_method='INTERNAL' or exists(select 1 from transport_awards award where award.trip_id=t.id and award.transporter_company_id=t.carrier_company_id and award.status='ACTIVE')))
-        """,
-        trip,
-        company,
-        member);
   }
 
   public boolean workspaceTrip(UUID trip, UUID workspace) {

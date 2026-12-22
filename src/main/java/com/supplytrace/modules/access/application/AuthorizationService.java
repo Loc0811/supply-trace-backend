@@ -16,6 +16,10 @@ public class AuthorizationService {
   private final AccessQueryRepository queries;
   private final CurrentActorProvider actors;
 
+  public boolean userCanCompany(UUID user, UUID company, String code) {
+    return queries.company(user, company, code);
+  }
+
   public boolean canSystem(String code) {
     return queries.system(actors.current().userId(), code);
   }
