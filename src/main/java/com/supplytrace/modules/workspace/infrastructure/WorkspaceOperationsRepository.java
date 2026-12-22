@@ -84,6 +84,25 @@ public class WorkspaceOperationsRepository {
         actor);
   }
 
+  public UUID participantCompanyId(UUID workspace, UUID participation) {
+    return (UUID)
+        one(
+                "select company_id from workspace_companies where workspace_id=? and id=?",
+                workspace,
+                participation)
+            .get("company_id");
+  }
+
+  public boolean activeParticipant(UUID workspace, UUID company) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "select exists(select 1 from workspace_companies where workspace_id=? and company_id=?"
+                + " and status='ACTIVE')",
+            Boolean.class,
+            workspace,
+            company));
+  }
+
   public boolean participating(UUID company, UUID workspace) {
     return Boolean.TRUE.equals(
         jdbc.queryForObject(
@@ -163,6 +182,13 @@ public class WorkspaceOperationsRepository {
           participation,
           code,
           actor);
+  }
+
+  public void reactivate(UUID participation) {
+    jdbc.update(
+        "update workspace_companies set status='ACTIVE',version=version+1 where id=? and"
+            + " status='SUSPENDED'",
+        participation);
   }
 
   public void companyStatus(UUID participation, boolean remove) {
