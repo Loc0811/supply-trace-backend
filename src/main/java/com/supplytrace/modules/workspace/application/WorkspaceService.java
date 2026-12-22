@@ -28,6 +28,7 @@ public class WorkspaceService {
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
   private final OutboxService outbox;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
   @Transactional
   public View create(Create input) {
@@ -102,6 +103,7 @@ public class WorkspaceService {
       throw new BusinessRuleException("Owner company must retain workspace settings permission.");
     operations.ceiling(participation, codes, actors.current().userId());
     record(workspace, "WORKSPACE_CEILING_CHANGED", participation);
+    revocations.changed();
   }
 
   @Transactional
@@ -135,6 +137,7 @@ public class WorkspaceService {
     if (w.getOwnerCompanyId().equals(company.get("company_id")))
       throw new BusinessRuleException("Cannot suspend or remove the owner company.");
     operations.companyStatus(participation, remove);
+    revocations.participation(participation);
     record(
         workspace,
         remove ? "WORKSPACE_COMPANY_REMOVED" : "WORKSPACE_COMPANY_SUSPENDED",
@@ -157,6 +160,7 @@ public class WorkspaceService {
   public void revoke(UUID workspace, UUID member) {
     lock(workspace);
     operations.revokeMember(authz.participation(workspace), member);
+    revocations.workspaceMember(member);
     record(workspace, "WORKSPACE_MEMBER_REVOKED", member);
   }
 

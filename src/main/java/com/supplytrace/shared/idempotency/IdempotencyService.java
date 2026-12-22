@@ -47,7 +47,7 @@ public class IdempotencyService {
     }
     var row = requests.saveAndFlush(new IdempotencyRequest(user, operation, key, hash));
     JsonNode output = json.valueToTree(work.get());
-    rejectSecrets(output);
+    rejectSecrets(output, "PUBLISH_TRACE".equals(operation));
     row.complete(responseStatus, json.writeValueAsString(output));
     return ResponseEntity.status(responseStatus).body(output);
   }
@@ -74,12 +74,23 @@ public class IdempotencyService {
   }
 
   private void rejectSecrets(JsonNode node) {
+    rejectSecrets(node, false);
+  }
+
+  private void rejectSecrets(JsonNode node, boolean tracePublicationRoot) {
     if (node.isObject())
       node.properties()
           .forEach(
               e -> {
                 String key = e.getKey().toLowerCase(Locale.ROOT);
-                if (key.contains("password") || key.contains("token") || key.contains("secret"))
+                boolean publicTraceCode =
+                    tracePublicationRoot
+                        && e.getKey().equals("publicToken")
+                        && e.getValue().isString()
+                        && e.getValue().asString().matches("[A-Za-z0-9_-]{43}");
+                if (key.contains("password")
+                    || key.contains("token") && !publicTraceCode
+                    || key.contains("secret"))
                   throw new IllegalStateException(
                       "Sensitive responses cannot be stored by idempotency.");
                 rejectSecrets(e.getValue());

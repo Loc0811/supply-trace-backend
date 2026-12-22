@@ -25,6 +25,7 @@ public class CompanyService {
   private final AuthorizationService authz;
   private final AuditLogService audit;
   private final OutboxService outbox;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
   @Transactional
   public View create(Create input) {
@@ -120,6 +121,7 @@ public class CompanyService {
     if (member.get("left_at") != null)
       throw new ConflictException("Former employees must submit a new join request.");
     operations.memberStatus(membership, active ? "ACTIVE" : "SUSPENDED");
+    if (!active) revocations.user((UUID) member.get("user_id"));
     audit.record(
         actors.current().userId(),
         company,
@@ -138,6 +140,7 @@ public class CompanyService {
     if (c.getOwnerUserId().equals(user))
       throw new BusinessRuleException("Transfer ownership before leaving the company.");
     operations.memberStatus(operations.currentMembership(company, user), "LEFT");
+    revocations.user(user);
     audit.record(user, company, null, "COMPANY_LEFT", "COMPANY", company, Map.of());
   }
 
@@ -150,6 +153,7 @@ public class CompanyService {
       throw new BusinessRuleException("This bundle still has active business operations.");
     if (enabled) operations.enable(company, code, actors.current().userId());
     else operations.disable(company, code);
+    if (!enabled) revocations.changed();
     audit.record(
         actors.current().userId(),
         company,
