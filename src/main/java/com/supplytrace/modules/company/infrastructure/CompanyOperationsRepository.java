@@ -158,8 +158,13 @@ public class CompanyOperationsRepository {
               company);
       case "TRANSPORT" ->
           exists(
-              "select exists(select 1 from trips where carrier_company_id=? and status not in"
-                  + " ('COMPLETED','CANCELLED'))",
+"""
+select exists(select 1 from trips where carrier_company_id=? and status not in ('COMPLETED','CANCELLED'))
+or exists(select 1 from transport_invitations i join trips t on t.id=i.trip_id where i.transporter_company_id=? and i.status='PENDING' and i.expires_at>clock_timestamp() and t.status='OPEN_DIRECT')
+or exists(select 1 from transport_bids b join trips t on t.id=b.trip_id where b.transporter_company_id=? and b.status='SUBMITTED' and t.status in ('OPEN_FOR_BIDDING','BIDDING_CLOSED'))
+""",
+              company,
+              company,
               company);
       case "SUPPLY" ->
           exists(

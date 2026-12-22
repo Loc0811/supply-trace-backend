@@ -1,0 +1,100 @@
+package com.supplytrace.modules.transport.infrastructure;
+
+import com.supplytrace.shared.exception.*;
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+@RequiredArgsConstructor
+public class TransportMarketRepository {
+  private final JdbcTemplate jdbc;
+  private final NamedParameterJdbcTemplate named;
+
+  public void requireVisible(UUID trip, UUID company) {
+    if (!Boolean.TRUE.equals(
+        jdbc.queryForObject(
+"""
+select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? or t.status in ('OPEN_FOR_BIDDING','BIDDING_CLOSED') or exists(select 1 from transport_invitations i where i.trip_id=t.id and i.transporter_company_id=?) or exists(select 1 from transport_bids b where b.trip_id=t.id and b.transporter_company_id=?) or exists(select 1 from transport_awards a where a.trip_id=t.id and a.transporter_company_id=?)))
+""",
+            Boolean.class,
+            trip,
+            company,
+            company,
+            company,
+            company))) throw new ResourceNotFoundException("Transport opportunity was not found.");
+  }
+
+  public record MarketTrip(UUID id, String pickupSnapshot, Instant bidDeadline) {}
+
+  public record MarketStop(UUID tripId, String destinationSnapshot) {}
+
+  public record MarketWeight(UUID tripId, BigDecimal weightKg) {}
+
+  public List<MarketTrip> market(UUID company, Pageable p) {
+    return jdbc.query(
+        "select id,pickup_snapshot,bid_deadline from trips where status='OPEN_FOR_BIDDING' and"
+            + " organizer_company_id<>? and bid_deadline>clock_timestamp() order by created_at,id"
+            + " limit ? offset ?",
+        (r, n) ->
+            new MarketTrip(
+                r.getObject("id", UUID.class),
+                r.getString("pickup_snapshot"),
+                r.getTimestamp("bid_deadline").toInstant()),
+        company,
+        p.getPageSize(),
+        p.getOffset());
+  }
+
+  public List<MarketStop> stops(List<UUID> ids) {
+    if (ids.isEmpty()) return List.of();
+    return named.query(
+        "select trip_id,destination_snapshot from trip_stops where trip_id in (:ids) order by"
+            + " trip_id,sequence_number",
+        Map.of("ids", ids),
+        (r, n) ->
+            new MarketStop(
+                r.getObject("trip_id", UUID.class), r.getString("destination_snapshot")));
+  }
+
+  public List<MarketWeight> weights(List<UUID> ids) {
+    if (ids.isEmpty()) return List.of();
+    return named.query(
+        "select trip_id,case when count(*) filter(where transport_weight_kg is null)>0 then null"
+            + " else sum(transport_weight_kg) end as weight_kg from trip_batches where trip_id in"
+            + " (:ids) and released_at is null group by trip_id",
+        Map.of("ids", ids),
+        (r, n) ->
+            new MarketWeight(r.getObject("trip_id", UUID.class), r.getBigDecimal("weight_kg")));
+  }
+
+  public long count(UUID company) {
+    return jdbc.queryForObject(
+        "select count(*) from trips where status='OPEN_FOR_BIDDING' and organizer_company_id<>? and"
+            + " bid_deadline>clock_timestamp()",
+        Long.class,
+        company);
+  }
+
+  public void expire(UUID trip, Instant now) {
+    jdbc.update(
+        "update transport_invitations set status='EXPIRED' where trip_id=? and status='PENDING' and"
+            + " expires_at<=?",
+        trip,
+        java.sql.Timestamp.from(now));
+  }
+
+  public boolean pending(UUID trip) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "select exists(select 1 from transport_invitations where trip_id=? and"
+                + " status='PENDING')",
+            Boolean.class,
+            trip));
+  }
+}
