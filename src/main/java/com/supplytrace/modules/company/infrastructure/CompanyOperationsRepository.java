@@ -111,6 +111,15 @@ public class CompanyOperationsRepository {
           member);
   }
 
+  public boolean enabledBundle(UUID company, String code) {
+    return exists(
+        "select exists(select 1 from company_bundles cb join permission_bundles b on"
+            + " b.id=cb.bundle_id where cb.company_id=? and cb.disabled_at is null and b.code=? and"
+            + " b.status='ACTIVE')",
+        company,
+        code);
+  }
+
   public List<Map<String, Object>> bundles(UUID company) {
     return jdbc.queryForList(
         "select b.code,b.name,exists(select 1 from company_bundles cb where cb.company_id=? and"
