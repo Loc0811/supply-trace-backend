@@ -186,6 +186,13 @@ public class CompanyService {
     lock(company);
   }
 
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockActiveCompanyWithBundle(UUID company, String bundle) {
+    lock(company);
+    if (!operations.enabledBundle(company, bundle))
+      throw new BusinessRuleException("Company must have the " + bundle + " bundle enabled.");
+  }
+
   private Company lock(UUID id) {
     var company =
         companies

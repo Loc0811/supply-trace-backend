@@ -199,4 +199,18 @@ public class AccessQueryRepository {
   private boolean yes(String sql, Object... args) {
     return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, args));
   }
+
+  public boolean workspaceCompanyMember(UUID user, UUID workspace) {
+    return yes(
+        """
+        select exists(select 1 from users u
+        join company_memberships cm on cm.user_id=u.id and cm.status='ACTIVE' and cm.left_at is null
+        join companies c on c.id=cm.company_id and c.status='ACTIVE'
+        join workspace_companies wc on wc.company_id=c.id and wc.status='ACTIVE' and wc.left_at is null
+        join workspaces w on w.id=wc.workspace_id and w.status='ACTIVE'
+        where u.id=? and u.status='ACTIVE' and w.id=?)
+        """,
+        user,
+        workspace);
+  }
 }

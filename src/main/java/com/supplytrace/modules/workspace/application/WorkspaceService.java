@@ -105,6 +105,30 @@ public class WorkspaceService {
   }
 
   @Transactional
+  public void reactivate(UUID workspace, UUID participation) {
+    UUID companyId = operations.participantCompanyId(workspace, participation);
+    // Match join/approval lock order: Company -> Workspace -> Participation.
+    companies.lockActiveCompany(companyId);
+    lock(workspace);
+    var company = operations.company(workspace, participation);
+    if (!"SUSPENDED".equals(company.get("status")))
+      throw new ConflictException(
+          "Only suspended participants can be reactivated; former partners must rejoin.");
+    operations.reactivate(participation);
+    record(workspace, "WORKSPACE_COMPANY_REACTIVATED", participation);
+  }
+
+  @Transactional(readOnly = true)
+  public void requireOwnedWorkspace(UUID workspace, UUID company) {
+    var w =
+        workspaces
+            .findById(workspace)
+            .orElseThrow(() -> new ResourceNotFoundException("Workspace was not found."));
+    if (!w.getOwnerCompanyId().equals(company) || w.getStatus() != WorkspaceStatus.ACTIVE)
+      throw new ResourceNotFoundException("Active workspace owned by this company was not found.");
+  }
+
+  @Transactional
   public void companyStatus(UUID workspace, UUID participation, boolean remove) {
     var w = lock(workspace);
     var company = operations.company(workspace, participation);
@@ -161,6 +185,13 @@ public class WorkspaceService {
     lock(workspace);
   }
 
+  /** Caller holds the workspace lock so suspension/removal cannot race this check. */
+  @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+  public void requireActiveParticipant(UUID workspace, UUID company) {
+    if (!operations.activeParticipant(workspace, company))
+      throw new BusinessRuleException("Supplier company must be active in this workspace.");
+  }
+
   private Workspace lock(UUID id) {
     var w =
         workspaces
@@ -185,5 +216,16 @@ public class WorkspaceService {
         "WORKSPACE",
         entity,
         Map.of());
+  }
+
+  @Transactional(readOnly = true)
+  public UUID ownerCompany(UUID workspace) {
+    var w =
+        workspaces
+            .findById(workspace)
+            .orElseThrow(() -> new ResourceNotFoundException("Workspace was not found."));
+    if (w.getStatus() != WorkspaceStatus.ACTIVE)
+      throw new BusinessRuleException("Workspace is not active.");
+    return w.getOwnerCompanyId();
   }
 }

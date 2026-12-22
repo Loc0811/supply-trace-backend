@@ -128,4 +128,11 @@ public class WorkspaceController {
   public void revoke(@PathVariable UUID workspaceId, @PathVariable UUID workspaceMembershipId) {
     workspaces.revoke(workspaceId, workspaceMembershipId);
   }
+
+  @PostMapping("/{workspaceId}/companies/{workspaceCompanyId}/reactivate")
+  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void reactivate(@PathVariable UUID workspaceId, @PathVariable UUID workspaceCompanyId) {
+    workspaces.reactivate(workspaceId, workspaceCompanyId);
+  }
 }

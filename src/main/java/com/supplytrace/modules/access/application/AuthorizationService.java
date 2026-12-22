@@ -63,4 +63,8 @@ public class AuthorizationService {
   public void require(boolean condition) {
     if (!condition) throw new AccessDeniedException("Access is denied.");
   }
+
+  public boolean isWorkspaceCompanyMember(UUID workspace) {
+    return queries.workspaceCompanyMember(actors.current().userId(), workspace);
+  }
 }
