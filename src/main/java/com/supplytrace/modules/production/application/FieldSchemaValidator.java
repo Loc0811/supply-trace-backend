@@ -25,8 +25,10 @@ public class FieldSchemaValidator {
     for (var f : schema.get("fields")) {
       if (!f.isObject()) fail("Each field must be an object.");
       for (String k : f.propertyNames())
-        if (!Set.of("key", "label", "type", "required", "options").contains(k))
+        if (!Set.of("key", "label", "type", "required", "options", "publicTrace").contains(k))
           fail("Unknown schema attribute: " + k);
+      if (f.has("publicTrace") && !f.get("publicTrace").isBoolean())
+        fail("publicTrace must be boolean.");
       String key = text(f, "key", 50), type = text(f, "type", 20);
       text(f, "label", 150);
       if (!key.matches("[a-z][a-z0-9_]{0,49}") || !keys.add(key))
