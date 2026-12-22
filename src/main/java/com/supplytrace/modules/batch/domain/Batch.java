@@ -76,6 +76,22 @@ public class Batch {
     readyAt = now;
   }
 
+  public void allocate() {
+    status = "ALLOCATED";
+  }
+
+  public void release() {
+    status = "READY";
+  }
+
+  public void load() {
+    status = "IN_TRANSIT";
+  }
+
+  public void received(boolean accepted) {
+    status = accepted ? "RECEIVED" : "REJECTED_ON_DELIVERY";
+  }
+
   public void cancel(Instant now) {
     status = "CANCELLED";
     cancelledAt = now;

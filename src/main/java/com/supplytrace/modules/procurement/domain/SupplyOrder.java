@@ -147,6 +147,10 @@ public class SupplyOrder {
     if (delivery != null) deliveryDeadline = delivery;
   }
 
+  public void complete() {
+    status = "COMPLETED";
+  }
+
   public void cancel() {
     status = "CANCELLED";
   }
