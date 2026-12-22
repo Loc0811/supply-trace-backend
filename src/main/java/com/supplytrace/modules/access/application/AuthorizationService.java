@@ -16,6 +16,14 @@ public class AuthorizationService {
   private final AccessQueryRepository queries;
   private final CurrentActorProvider actors;
 
+  public Set<UUID> usersForCompany(UUID company, String code) {
+    return queries.usersForCompany(company, code);
+  }
+
+  public Set<UUID> usersForWorkspace(UUID workspace, String code, boolean ownerOnly) {
+    return queries.usersForWorkspace(workspace, code, ownerOnly);
+  }
+
   public boolean userCanCompany(UUID user, UUID company, String code) {
     return queries.company(user, company, code);
   }

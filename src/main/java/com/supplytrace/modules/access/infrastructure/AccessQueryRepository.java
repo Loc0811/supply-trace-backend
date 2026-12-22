@@ -218,6 +218,55 @@ select exists(select 1 from trips t join trip_assignments a on a.trip_id=t.id an
         workspace);
   }
 
+  public Set<UUID> usersForCompany(UUID company, String code) {
+    return new HashSet<>(
+        jdbc.queryForList(
+"""
+select distinct u.id from users u
+        join company_memberships m on m.user_id=u.id and m.status='ACTIVE' and m.left_at is null
+        join companies c on c.id=m.company_id and c.status='ACTIVE'
+        join permissions p on p.code=? and p.scope='COMPANY' and p.is_active
+        where u.status='ACTIVE' and c.id=?
+        and (not exists(select 1 from permission_bundle_permissions bp where bp.permission_code=p.code)
+          or exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
+            join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+            where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null))
+        and (c.owner_user_id=u.id or exists(select 1 from company_member_roles mr
+          join company_roles r on r.id=mr.role_id and r.company_id=c.id and r.status='ACTIVE'
+          join company_role_permissions rp on rp.role_id=r.id and rp.permission_code=p.code
+          where mr.membership_id=m.id and mr.company_id=c.id))
+""",
+            UUID.class,
+            code,
+            company));
+  }
+
+  public Set<UUID> usersForWorkspace(UUID workspace, String code, boolean ownerOnly) {
+    return new HashSet<>(
+        jdbc.queryForList(
+"""
+select distinct u.id from users u
+        join company_memberships cm on cm.user_id=u.id and cm.status='ACTIVE' and cm.left_at is null
+        join companies c on c.id=cm.company_id and c.status='ACTIVE'
+        join workspace_companies wc on wc.company_id=c.id and wc.status='ACTIVE' and wc.left_at is null
+        join workspaces w on w.id=wc.workspace_id and w.status='ACTIVE'
+        join workspace_memberships wm on wm.workspace_company_id=wc.id and wm.company_membership_id=cm.id and wm.status='ACTIVE'
+        join workspace_member_roles mr on mr.workspace_membership_id=wm.id and mr.workspace_company_id=wc.id
+        join workspace_roles r on r.id=mr.role_id and r.workspace_company_id=wc.id and r.status='ACTIVE'
+        join workspace_role_permissions rp on rp.role_id=r.id
+        join workspace_company_permissions ceiling on ceiling.workspace_company_id=wc.id and ceiling.permission_code=rp.permission_code
+        join permissions p on p.code=rp.permission_code and p.scope='WORKSPACE' and p.is_active
+        where u.status='ACTIVE' and w.id=? and p.code=?
+        and exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
+          join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+          where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null) and (not ? or c.id=w.owner_company_id)
+""",
+            UUID.class,
+            workspace,
+            code,
+            ownerOnly));
+  }
+
   private boolean yes(String sql, Object... args) {
     return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, args));
   }
