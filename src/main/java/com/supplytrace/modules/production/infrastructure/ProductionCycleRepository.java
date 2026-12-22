@@ -12,6 +12,10 @@ public interface ProductionCycleRepository extends JpaRepository<ProductionCycle
   @Query("select e from ProductionCycle e where e.id=:id")
   Optional<ProductionCycle> lock(@Param("id") UUID id);
 
+  @Lock(LockModeType.PESSIMISTIC_READ)
+  @Query("select e from ProductionCycle e where e.id=:id")
+  Optional<ProductionCycle> lockForReference(@Param("id") UUID id);
+
   Page<ProductionCycle> findByCompanyId(UUID company, Pageable page);
 
   Optional<ProductionCycle> findByIdAndCompanyId(UUID id, UUID company);

@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ProductionService {
   private final ProductionCycleRepository cycles;
+  private final ProductionUsageRepository usage;
   private final ActivityTypeRepository types;
   private final ActivityTypeVersionRepository versions;
   private final CatalogQueryService catalog;
@@ -61,6 +62,9 @@ public class ProductionService {
     var e = requireCycle(c, id);
     if (!e.getStatus().equals("ACTIVE"))
       throw new ConflictException("Closed cycle cannot be changed.");
+    if ("CANCELLED".equals(in.status()) && usage.hasLinkedBatches(id))
+      throw new ConflictException(
+          "A cycle referenced by a non-cancelled batch cannot be cancelled.");
     if (in.version() != null && !in.version().equals(e.getVersion()))
       throw new ConflictException("Cycle version changed; reload before updating.");
     if (in.locationId() != null) catalog.requireLocation(in.locationId(), c);
