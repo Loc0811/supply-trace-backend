@@ -111,6 +111,15 @@ public class CatalogService {
   }
 
   @Transactional(readOnly = true)
+  public void validateRecordedQuantityForUnit(UUID id, BigDecimal quantity) {
+    var u = units.findById(id).orElseThrow(() -> missing("Unit"));
+    if (quantity == null || quantity.signum() < 0)
+      throw new BusinessRuleException("Quantity must be non-negative.");
+    if (!u.isAllowsFraction() && quantity.stripTrailingZeros().scale() > 0)
+      throw new BusinessRuleException("This unit requires an integer quantity.");
+  }
+
+  @Transactional(readOnly = true)
   public Unit requireUnit(UUID id) {
     var u = units.findById(id).orElseThrow(() -> missing("Unit"));
     if (!u.isActive()) throw new BusinessRuleException("Unit is inactive.");
