@@ -93,7 +93,7 @@ public class TripExecutionService {
         actors.current().userId(),
         "Arrived at stop " + stop,
         stop);
-    record(t, "TRIP_STOP_ARRIVED");
+    record(t, "TRIP_STOP_ARRIVED", Map.of("stopId", stop, "workspaceId", s.getWorkspaceId()));
   }
 
   public Accepted gps(UUID id, List<Sample> samples) {
@@ -135,6 +135,10 @@ public class TripExecutionService {
   }
 
   private void record(Trip t, String e) {
+    record(t, e, Map.of());
+  }
+
+  private void record(Trip t, String e, Map<String, ?> extra) {
     audit.record(
         actors.current().userId(),
         authz.company().companyId(),
@@ -143,6 +147,9 @@ public class TripExecutionService {
         "TRIP",
         t.getId(),
         Map.of());
-    outbox.enqueue("TRIP", t.getId(), "domain.events", e, Map.of("tripId", t.getId()));
+    var data = new HashMap<String, Object>();
+    data.put("tripId", t.getId());
+    data.putAll(extra);
+    outbox.enqueue("TRIP", t.getId(), "domain.events", e, data);
   }
 }

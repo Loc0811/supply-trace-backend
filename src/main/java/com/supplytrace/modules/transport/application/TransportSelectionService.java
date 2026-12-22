@@ -26,6 +26,7 @@ public class TransportSelectionService {
   private final TripRepository trips;
   private final TripStopRepository stops;
   private final TripLockService locks;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
   private final TransportOperations operations;
   private final TransportMarketRepository market;
   private final TransportInvitationRepository invitations;
@@ -299,6 +300,7 @@ public class TransportSelectionService {
     }
     t.reopen(in.reopenMode(), in.newBidDeadline(), now);
     record(t, "TRANSPORT_AWARD_REVOKED", a.getId());
+    revocations.changed();
     return view(a);
   }
 

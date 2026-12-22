@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.*;
 @RequiredArgsConstructor
 public class TransportReceivingService {
   private final TripLockService locks;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
   private final TripRepository trips;
   private final TripStopRepository stops;
   private final TripCargoRepository cargo;
@@ -87,6 +88,7 @@ public class TransportReceivingService {
   @Transactional(propagation = Propagation.MANDATORY)
   public void finish(Context c, BigDecimal received) {
     Instant now = operations.now();
+    revocations.changed();
     var allocation = cargo.findById(c.cargoId()).orElseThrow();
     allocation.deliver(now);
     cargo.flush();

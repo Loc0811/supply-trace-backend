@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.*;
 @RequiredArgsConstructor
 public class TripDispatchService {
   private final TripLockService locks;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
   private final TripAssignmentRepository assignments;
   private final VehicleRepository vehicles;
   private final DispatchRepository dispatch;
@@ -81,6 +82,7 @@ public class TripDispatchService {
         "domain.events",
         "TRIP_ASSIGNED",
         Map.of("tripId", id, "assignmentId", a.getId()));
+    revocations.changed();
     return view(a);
   }
 

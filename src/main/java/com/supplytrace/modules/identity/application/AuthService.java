@@ -23,6 +23,7 @@ public class AuthService {
   private final AuditLogService audit;
   private final CurrentActorProvider actors;
   private final String dummyHash;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
   public AuthService(
       UserRepository users,
@@ -31,7 +32,8 @@ public class AuthService {
       TokenService tokens,
       AuthProperties properties,
       AuditLogService audit,
-      CurrentActorProvider actors) {
+      CurrentActorProvider actors,
+      com.supplytrace.modules.realtime.application.ConnectionRevocations revocations) {
     this.users = users;
     this.sessions = sessions;
     this.passwords = passwords;
@@ -39,6 +41,7 @@ public class AuthService {
     this.properties = properties;
     this.audit = audit;
     this.actors = actors;
+    this.revocations = revocations;
     this.dummyHash = passwords.encode(UUID.randomUUID().toString());
   }
 
@@ -66,6 +69,7 @@ public class AuthService {
     AuthSession old = sessions.lockByHash(hash).orElseThrow(AuthService::invalid);
     if (old.getRevokedAt() != null || old.getReplacedBySessionId() != null) {
       sessions.revokeFamily(old.getFamilyId());
+      revocations.user(userId);
       audit.record(
           userId, null, null, "REFRESH_REUSE_DETECTED", "AUTH_SESSION", old.getId(), Map.of());
       throw invalid();
@@ -90,6 +94,8 @@ public class AuthService {
   public void logout(boolean allDevices) {
     var actor = actors.current();
     users.lockById(actor.userId()).orElseThrow(AuthService::invalid);
+    if (allDevices) revocations.user(actor.userId());
+    else revocations.session(actor.userId(), actor.sessionId());
     if (allDevices) sessions.revokeAll(actor.userId());
     else sessions.findById(actor.sessionId()).orElseThrow(AuthService::invalid).revoke("LOGOUT");
     audit.record(
