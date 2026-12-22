@@ -96,3 +96,12 @@ app:
     access-key: ${S3_ACCESS_KEY:}
     secret-key: ${S3_SECRET_KEY:}
     path-style: ${S3_PATH_STYLE:true}
+
+  trace:
+    public-base-url: ${APP_PUBLIC_TRACE_BASE_URL:http://localhost:8080/api/v1/public/trace/}
+
+  websocket:
+    allowed-origins: ${APP_WS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080}
+
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://localhost:8080,http://127.0.0.1:8080}

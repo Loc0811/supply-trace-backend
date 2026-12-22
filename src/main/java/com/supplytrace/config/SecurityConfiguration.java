@@ -67,7 +67,8 @@ public class SecurityConfiguration {
     var forbidden =
         (org.springframework.security.web.access.AccessDeniedHandler)
             (request, response, error) -> errors.write(response, HttpStatus.FORBIDDEN);
-    return http.csrf(AbstractHttpConfigurer::disable)
+    return http.cors(org.springframework.security.config.Customizer.withDefaults())
+        .csrf(AbstractHttpConfigurer::disable)
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .httpBasic(AbstractHttpConfigurer::disable)
         .formLogin(AbstractHttpConfigurer::disable)
@@ -79,13 +80,16 @@ public class SecurityConfiguration {
                         "/swagger-ui/**",
                         "/swagger-ui.html",
                         "/actuator/health",
-                        "/actuator/health/**")
+                        "/actuator/health/**",
+                        "/api/v1/public/trace/**")
                     .permitAll()
                     .requestMatchers(
                         HttpMethod.POST,
                         "/api/v1/auth/register",
                         "/api/v1/auth/login",
                         "/api/v1/auth/refresh")
+                    .permitAll()
+                    .requestMatchers("/ws", "/ws/**")
                     .permitAll()
                     .anyRequest()
                     .authenticated())
