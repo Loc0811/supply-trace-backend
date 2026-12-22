@@ -163,10 +163,14 @@ public class CompanyOperationsRepository {
               company);
       case "SUPPLY" ->
           exists(
-              """
+"""
               select exists(select 1 from batches where supplier_company_id=? and status not in ('RECEIVED','REJECTED_ON_DELIVERY','CANCELLED'))
               or exists(select 1 from supply_awards a join supply_orders o on o.id=a.order_id where a.supplier_company_id=? and a.status='ACTIVE' and o.status not in ('COMPLETED','CANCELLED'))
-              """,
+or exists(select 1 from supply_invitations i join supply_orders o on o.id=i.order_id where i.supplier_company_id=? and i.status='PENDING' and i.expires_at>clock_timestamp() and o.status='OPEN_DIRECT')
+or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id where b.supplier_company_id=? and b.status='SUBMITTED' and o.status in ('OPEN_FOR_BIDDING','BIDDING_CLOSED'))
+""",
+              company,
+              company,
               company,
               company);
       default -> true;
