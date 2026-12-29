@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class RoleService {
   private final CompanyRoleRepository companyRoles;
+  private final CompanyRoleAssignmentService companyAssignments;
   private final WorkspaceRoleRepository workspaceRoles;
   private final RoleOperationsRepository operations;
   private final AccessQueryRepository queries;
@@ -75,21 +76,17 @@ public class RoleService {
   @Transactional
   public void assign(boolean company, UUID id, UUID member, Set<UUID> roles) {
     UUID scope = lockScope(company, id);
-    boolean owner = false;
     if (company) {
-      UUID user = operations.companyMember(id, member);
-      owner = operations.owner(id).equals(user);
-    } else operations.workspaceMember(scope, member);
-    boolean retainsOwner = false;
+      companyAssignments.assign(id, member, roles, actors.current().userId());
+      return;
+    }
+    operations.workspaceMember(scope, member);
     for (UUID roleId : roles) {
       Role role = role(company, scope, roleId);
       if (role.getStatus() != RoleStatus.ACTIVE)
         throw new BusinessRuleException("Cannot assign an inactive role.");
       validate(company, id, scope, operations.permissions(company, roleId));
-      if (role instanceof CompanyRole r && r.isSystemDefault()) retainsOwner = true;
     }
-    if (owner && !retainsOwner)
-      throw new BusinessRuleException("Company owner must retain the default owner role.");
     operations.assign(company, scope, member, roles, actors.current().userId());
     record(company, id, "MEMBER_ROLES_CHANGED", member);
   }
@@ -125,11 +122,14 @@ public class RoleService {
   }
 
   private void validate(boolean company, UUID id, UUID scope, Set<String> codes) {
+    if (company) {
+      companyAssignments.validatePermissions(id, codes);
+      return;
+    }
     for (String code : codes) {
-      if (!queries.validPermission(code, company ? "COMPANY" : "WORKSPACE"))
+      if (!queries.validPermission(code, "WORKSPACE"))
         throw new BusinessRuleException("Unknown, inactive or out-of-scope permission.");
-      if (company) authz.require(authz.canCompany(id, code));
-      else authz.require(queries.withinCeiling(scope, code));
+      authz.require(queries.withinCeiling(scope, code));
     }
   }
 

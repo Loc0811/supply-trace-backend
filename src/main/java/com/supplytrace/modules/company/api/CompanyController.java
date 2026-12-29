@@ -67,8 +67,11 @@ public class CompanyController {
   @PostMapping("/{companyId}/join-requests/{requestId}/approve")
   @PreAuthorize("@authz.canCompany(#companyId,'COMPANY:member.manage')")
   @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void approve(@PathVariable UUID companyId, @PathVariable UUID requestId) {
-    companies.review(companyId, requestId, true);
+  public void approve(
+      @PathVariable UUID companyId,
+      @PathVariable UUID requestId,
+      @RequestBody(required = false) @Valid ApproveJoinRequest input) {
+    companies.review(companyId, requestId, true, input == null ? null : input.roleIds());
   }
 
   @PostMapping("/{companyId}/join-requests/{requestId}/reject")

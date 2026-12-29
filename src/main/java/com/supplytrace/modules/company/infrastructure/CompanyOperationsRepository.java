@@ -183,13 +183,47 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
   }
 
   public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
-    return page(
-        "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name from"
-            + " company_memberships m join users u on u.id=m.user_id where m.company_id=? order by"
-            + " m.joined_at,m.id",
-        "select count(*) from company_memberships where company_id=?",
-        company,
-        page);
+    var members =
+        page(
+            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name from"
+                + " company_memberships m join users u on u.id=m.user_id where m.company_id=? order"
+                + " by m.joined_at,m.id",
+            "select count(*) from company_memberships where company_id=?",
+            company,
+            page);
+    if (members.content().isEmpty()) return members;
+
+    String slots = String.join(",", Collections.nCopies(members.content().size(), "?"));
+    List<Object> args = new ArrayList<>();
+    args.add(company);
+    members.content().forEach(member -> args.add(member.get("id")));
+    Map<UUID, List<Map<String, Object>>> roles = new HashMap<>();
+    for (var row :
+        jdbc.queryForList(
+            "select mr.membership_id,r.id,r.name,r.status,r.is_system_default"
+                + " from company_member_roles mr join company_roles r"
+                + " on r.id=mr.role_id and r.company_id=mr.company_id"
+                + " where mr.company_id=? and mr.membership_id in ("
+                + slots
+                + ")"
+                + " order by r.is_system_default desc,r.name,r.id",
+            args.toArray())) {
+      UUID membership = (UUID) row.get("membership_id");
+      var role = new LinkedHashMap<String, Object>(row);
+      role.remove("membership_id");
+      roles.computeIfAbsent(membership, ignored -> new ArrayList<>()).add(role);
+    }
+    var content =
+        members.content().stream()
+            .map(
+                member -> {
+                  Map<String, Object> enriched = new LinkedHashMap<>(member);
+                  enriched.put("roles", roles.getOrDefault((UUID) member.get("id"), List.of()));
+                  return enriched;
+                })
+            .toList();
+    return new PageResponse<>(
+        content, members.page(), members.size(), members.totalElements(), members.totalPages());
   }
 
   public PageResponse<Map<String, Object>> requests(UUID company, Pageable page) {
