@@ -11,6 +11,7 @@ import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ContentDisposition;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -112,6 +113,12 @@ public class StorageService {
   @Transactional(readOnly = true)
   public Download download(UUID company, UUID id) {
     var f = requireAvailableFile(id, company, "");
+    var disposition = ContentDisposition.attachment();
+    if ("application/pdf".equals(f.contentType())) {
+      // The verified storage key ends in .verified and is not a download filename.
+      String stem = f.originalName().replaceFirst("(?i)(?:\\.pdf)+$", "");
+      disposition.filename((stem.isBlank() ? "document" : stem) + ".pdf", StandardCharsets.UTF_8);
+    }
     String url =
         presigner
             .presignGetObject(
@@ -121,7 +128,7 @@ public class StorageService {
                             r ->
                                 r.bucket(bucket)
                                     .key(f.objectKey())
-                                    .responseContentDisposition("attachment")))
+                                    .responseContentDisposition(disposition.build().toString())))
             .url()
             .toString();
     return new Download(id, url, Instant.now().plusSeconds(300));
@@ -130,13 +137,7 @@ public class StorageService {
   @Transactional(readOnly = true)
   public FileRef requireOwnedFile(UUID id, UUID company) {
     var f = files.findByIdAndOwnerCompanyId(id, company).orElseThrow(this::missing);
-    return new FileRef(
-        f.getId(),
-        f.getOwnerCompanyId(),
-        f.getObjectKey(),
-        f.getContentType(),
-        f.getSizeBytes(),
-        f.getChecksum());
+    return reference(f);
   }
 
   @Transactional(readOnly = true)
@@ -144,10 +145,15 @@ public class StorageService {
     var f = files.findByIdAndOwnerCompanyId(id, company).orElseThrow(this::missing);
     if (!"AVAILABLE".equals(f.getStatus()) || !f.getContentType().startsWith(prefix))
       throw new BusinessRuleException("File must be verified and have the required content type.");
+    return reference(f);
+  }
+
+  private FileRef reference(FileObject f) {
     return new FileRef(
         f.getId(),
         f.getOwnerCompanyId(),
         f.getObjectKey(),
+        f.getOriginalName(),
         f.getContentType(),
         f.getSizeBytes(),
         f.getChecksum());
@@ -208,6 +214,7 @@ public class StorageService {
       UUID id,
       UUID companyId,
       String objectKey,
+      String originalName,
       String contentType,
       long sizeBytes,
       String checksum) {}
