@@ -45,6 +45,19 @@ public class WorkspaceController {
     return workspaces.list(page);
   }
 
+  @GetMapping("/discover")
+  @PreAuthorize("isAuthenticated()")
+  public PageResponse<Map<String, Object>> discover(
+      @RequestParam(required = false) String q, Pageable page) {
+    return workspaces.discover(q, page);
+  }
+
+  @GetMapping("/my-join-requests")
+  @PreAuthorize("isAuthenticated()")
+  public PageResponse<Map<String, Object>> myJoinRequests(Pageable page) {
+    return workspaces.myJoinRequests(page);
+  }
+
   @PatchMapping("/{workspaceId}")
   @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
   public View update(@PathVariable UUID workspaceId, @Valid @RequestBody Update input) {
