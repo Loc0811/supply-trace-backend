@@ -88,7 +88,15 @@ public class WorkspaceService {
     var row = operations.request(workspace, request, true);
     if (!"PENDING".equals(row.get("status")))
       throw new ConflictException("Request is no longer pending.");
-    if (approve) operations.approve(workspace, applicant);
+    if (approve) {
+      UUID participation = operations.approve(workspace, applicant);
+      operations
+          .activeCompanyMember(applicant, (UUID) row.get("requested_by"))
+          .ifPresent(
+              member ->
+                  operations.ensureMember(
+                      participation, applicant, member, actors.current().userId()));
+    }
     operations.review(request, approve, actors.current().userId());
     record(workspace, approve ? "WORKSPACE_JOIN_APPROVED" : "WORKSPACE_JOIN_REJECTED", request);
   }
@@ -184,6 +192,12 @@ public class WorkspaceService {
   @Transactional(readOnly = true)
   public PageResponse<Map<String, Object>> companies(UUID id, Pageable page) {
     return operations.companies(id, page);
+  }
+
+  @Transactional(readOnly = true)
+  public List<String> myPermissions(UUID workspace) {
+    UUID participation = authz.participation(workspace);
+    return operations.permissions(participation);
   }
 
   @Transactional(readOnly = true)
