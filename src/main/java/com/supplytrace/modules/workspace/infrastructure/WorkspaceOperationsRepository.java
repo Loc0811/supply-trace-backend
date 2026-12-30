@@ -27,6 +27,15 @@ public class WorkspaceOperationsRepository {
   }
 
   public UUID addMember(UUID participation, UUID company, UUID member, UUID actor) {
+    return addMember(participation, company, member, actor, false);
+  }
+
+  public UUID ensureMember(UUID participation, UUID company, UUID member, UUID actor) {
+    return addMember(participation, company, member, actor, true);
+  }
+
+  private UUID addMember(
+      UUID participation, UUID company, UUID member, UUID actor, boolean keepActive) {
     var existing =
         jdbc.queryForList(
             "select id,status from workspace_memberships where workspace_company_id=? and"
@@ -35,8 +44,10 @@ public class WorkspaceOperationsRepository {
             member);
     if (!existing.isEmpty()) {
       var row = existing.getFirst();
-      if ("ACTIVE".equals(row.get("status")))
+      if ("ACTIVE".equals(row.get("status"))) {
+        if (keepActive) return (UUID) row.get("id");
         throw new ConflictException("Employee is already assigned to this workspace.");
+      }
       UUID id = (UUID) row.get("id");
       jdbc.update("delete from workspace_member_roles where workspace_membership_id=?", id);
       jdbc.update(
@@ -140,10 +151,31 @@ public class WorkspaceOperationsRepository {
 
   public Map<String, Object> request(UUID workspace, UUID request, boolean lock) {
     return one(
-        "select id,company_id,status from workspace_join_requests where workspace_id=? and id=?"
+        "select id,company_id,status,requested_by from workspace_join_requests where workspace_id=?"
+            + " and id=?"
             + (lock ? " for update" : ""),
         workspace,
         request);
+  }
+
+  public Optional<UUID> activeCompanyMember(UUID company, UUID user) {
+    return jdbc
+        .queryForList(
+            "select id from company_memberships where company_id=? and user_id=?"
+                + " and status='ACTIVE' and left_at is null for update",
+            UUID.class,
+            company,
+            user)
+        .stream()
+        .findFirst();
+  }
+
+  public List<String> permissions(UUID participation) {
+    return jdbc.queryForList(
+        "select permission_code from workspace_company_permissions where workspace_company_id=?"
+            + " order by permission_code",
+        String.class,
+        participation);
   }
 
   public UUID approve(UUID workspace, UUID company) {
@@ -330,7 +362,23 @@ public class WorkspaceOperationsRepository {
           .computeIfAbsent((UUID) row.get("workspace_company_id"), ignored -> new ArrayList<>())
           .add((String) row.get("permission_code"));
     }
-    return withValues(companies, "permissions", permissions);
+    var enriched = withValues(companies, "permissions", permissions);
+    var companyIds = companies.content().stream().map(c -> c.get("company_id")).distinct().toList();
+    String companySlots = String.join(",", Collections.nCopies(companyIds.size(), "?"));
+    Map<UUID, List<String>> bundles = new HashMap<>();
+    for (var row :
+        jdbc.queryForList(
+            "select cb.company_id,b.code from company_bundles cb"
+                + " join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'"
+                + " where cb.disabled_at is null and cb.company_id in ("
+                + companySlots
+                + ") order by b.code",
+            companyIds.toArray())) {
+      bundles
+          .computeIfAbsent((UUID) row.get("company_id"), ignored -> new ArrayList<>())
+          .add((String) row.get("code"));
+    }
+    return withValues(enriched, "bundles", bundles, "company_id");
   }
 
   public PageResponse<Map<String, Object>> requests(UUID workspace, Pageable page) {
@@ -375,12 +423,20 @@ public class WorkspaceOperationsRepository {
 
   private PageResponse<Map<String, Object>> withValues(
       PageResponse<Map<String, Object>> page, String field, Map<UUID, ? extends List<?>> values) {
+    return withValues(page, field, values, "id");
+  }
+
+  private PageResponse<Map<String, Object>> withValues(
+      PageResponse<Map<String, Object>> page,
+      String field,
+      Map<UUID, ? extends List<?>> values,
+      String keyColumn) {
     var content =
         page.content().stream()
             .map(
                 row -> {
                   Map<String, Object> enriched = new LinkedHashMap<>(row);
-                  var value = values.get((UUID) row.get("id"));
+                  var value = values.get((UUID) row.get(keyColumn));
                   enriched.put(field, value == null ? List.of() : value);
                   return enriched;
                 })

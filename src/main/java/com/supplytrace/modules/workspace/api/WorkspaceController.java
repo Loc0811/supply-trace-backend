@@ -128,6 +128,12 @@ public class WorkspaceController {
     return workspaces.members(workspaceId, page);
   }
 
+  @GetMapping("/{workspaceId}/my-permissions")
+  @PreAuthorize("@authz.canManageWorkspacePeople(#workspaceId)")
+  public List<String> myPermissions(@PathVariable UUID workspaceId) {
+    return workspaces.myPermissions(workspaceId);
+  }
+
   @PostMapping("/{workspaceId}/members")
   @PreAuthorize("@authz.canManageWorkspacePeople(#workspaceId)")
   @ResponseStatus(HttpStatus.CREATED)
