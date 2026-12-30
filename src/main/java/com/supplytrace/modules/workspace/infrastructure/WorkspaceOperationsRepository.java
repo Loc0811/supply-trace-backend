@@ -6,12 +6,14 @@ import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 @RequiredArgsConstructor
 public class WorkspaceOperationsRepository {
   private final JdbcTemplate jdbc;
+  private final NamedParameterJdbcTemplate named;
 
   public UUID addCompany(UUID workspace, UUID company) {
     UUID id = UUID.randomUUID();
@@ -126,6 +128,16 @@ public class WorkspaceOperationsRepository {
     return id;
   }
 
+  public boolean pendingRequest(UUID workspace, UUID company) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "select exists(select 1 from workspace_join_requests where workspace_id=? and"
+                + " company_id=? and status='PENDING')",
+            Boolean.class,
+            workspace,
+            company));
+  }
+
   public Map<String, Object> request(UUID workspace, UUID request, boolean lock) {
     return one(
         "select id,company_id,status from workspace_join_requests where workspace_id=? and id=?"
@@ -226,7 +238,8 @@ public class WorkspaceOperationsRepository {
 
   public PageResponse<Map<String, Object>> list(UUID company, Pageable page) {
     return page(
-        "select w.id,w.name,w.description,w.status,w.owner_company_id from workspaces w join"
+        "select w.id,w.name,w.description,w.status,w.owner_company_id,c.name as owner_company_name"
+            + " from workspaces w join companies c on c.id=w.owner_company_id join"
             + " workspace_companies wc on wc.workspace_id=w.id where wc.company_id=? and"
             + " wc.status='ACTIVE' and wc.left_at is null and w.status='ACTIVE' order by"
             + " w.created_at,w.id",
@@ -237,14 +250,87 @@ public class WorkspaceOperationsRepository {
         page);
   }
 
-  public PageResponse<Map<String, Object>> companies(UUID workspace, Pageable page) {
+  public PageResponse<Map<String, Object>> discover(UUID company, String q, Pageable page) {
+    String search = q == null ? "" : q.trim();
+    Map<String, Object> args = new HashMap<>();
+    args.put("company", company);
+    String from = " from workspaces w join companies c on c.id=w.owner_company_id";
+    String where =
+        " where w.status='ACTIVE' and c.status='ACTIVE' and w.owner_company_id<>:company";
+    if (!search.isEmpty()) {
+      // Bind the search and treat LIKE metacharacters as literal user input.
+      args.put(
+          "pattern", "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+      args.put("query", search);
+      where +=
+          " and (w.name ilike :pattern escape '!' or coalesce(w.description,'') ilike :pattern"
+              + " escape '!' or c.name ilike :pattern escape '!' or w.id::text=:query)";
+    }
+    long total = named.queryForObject("select count(*)" + from + where, args, Long.class);
+    args.put("limit", page.getPageSize());
+    args.put("offset", page.getOffset());
+    var content =
+        named.queryForList(
+            """
+            select w.id,w.name,w.description,w.owner_company_id,c.name as owner_company_name,w.created_at,
+              (select count(*) from workspace_companies p where p.workspace_id=w.id and p.status='ACTIVE') as partner_count,
+              coalesce(
+                (select p.status from workspace_companies p where p.workspace_id=w.id and p.company_id=:company
+                  and p.left_at is null and p.status in ('ACTIVE','SUSPENDED')),
+                case when exists(select 1 from workspace_join_requests r where r.workspace_id=w.id
+                  and r.company_id=:company and r.status='PENDING') then 'PENDING' else 'NONE' end
+              ) as relation_status
+            """
+                + from
+                + where
+                + " order by w.created_at desc,w.id limit :limit offset :offset",
+            args);
+    return new PageResponse<>(
+        content,
+        page.getPageNumber(),
+        page.getPageSize(),
+        total,
+        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+  }
+
+  public PageResponse<Map<String, Object>> myJoinRequests(UUID company, Pageable page) {
+    String from =
+        " from workspace_join_requests r join workspaces w on w.id=r.workspace_id"
+            + " join companies c on c.id=w.owner_company_id where r.company_id=?";
     return page(
-        "select wc.id,wc.company_id,c.name,wc.status,wc.joined_at,wc.left_at from"
-            + " workspace_companies wc join companies c on c.id=wc.company_id where"
-            + " wc.workspace_id=? order by wc.joined_at,wc.id",
-        "select count(*) from workspace_companies where workspace_id=?",
-        workspace,
+        "select r.id,r.workspace_id,w.name as workspace_name,c.name as owner_company_name,"
+            + "r.message,r.status,r.created_at,r.reviewed_at"
+            + from
+            + " order by r.created_at desc,r.id",
+        "select count(*)" + from,
+        company,
         page);
+  }
+
+  public PageResponse<Map<String, Object>> companies(UUID workspace, Pageable page) {
+    var companies =
+        page(
+            "select wc.id,wc.company_id,c.name,wc.status,wc.joined_at,wc.left_at from"
+                + " workspace_companies wc join companies c on c.id=wc.company_id where"
+                + " wc.workspace_id=? order by wc.joined_at,wc.id",
+            "select count(*) from workspace_companies where workspace_id=?",
+            workspace,
+            page);
+    if (companies.content().isEmpty()) return companies;
+    String slots = String.join(",", Collections.nCopies(companies.content().size(), "?"));
+    Map<UUID, List<String>> permissions = new HashMap<>();
+    for (var row :
+        jdbc.queryForList(
+            "select workspace_company_id,permission_code from workspace_company_permissions"
+                + " where workspace_company_id in ("
+                + slots
+                + ") order by permission_code",
+            companies.content().stream().map(c -> c.get("id")).toArray())) {
+      permissions
+          .computeIfAbsent((UUID) row.get("workspace_company_id"), ignored -> new ArrayList<>())
+          .add((String) row.get("permission_code"));
+    }
+    return withValues(companies, "permissions", permissions);
   }
 
   public PageResponse<Map<String, Object>> requests(UUID workspace, Pageable page) {
@@ -258,14 +344,49 @@ public class WorkspaceOperationsRepository {
   }
 
   public PageResponse<Map<String, Object>> members(UUID participation, Pageable page) {
-    return page(
-        "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,wm.status from"
-            + " workspace_memberships wm join company_memberships cm on"
-            + " cm.id=wm.company_membership_id join users u on u.id=cm.user_id where"
-            + " wm.workspace_company_id=? order by wm.assigned_at,wm.id",
-        "select count(*) from workspace_memberships where workspace_company_id=?",
-        participation,
-        page);
+    var members =
+        page(
+            "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,wm.status from"
+                + " workspace_memberships wm join company_memberships cm on"
+                + " cm.id=wm.company_membership_id join users u on u.id=cm.user_id where"
+                + " wm.workspace_company_id=? order by wm.assigned_at,wm.id",
+            "select count(*) from workspace_memberships where workspace_company_id=?",
+            participation,
+            page);
+    if (members.content().isEmpty()) return members;
+    String slots = String.join(",", Collections.nCopies(members.content().size(), "?"));
+    Map<UUID, List<Map<String, Object>>> roles = new HashMap<>();
+    for (var row :
+        jdbc.queryForList(
+            "select mr.workspace_membership_id,r.id,r.name,r.status from workspace_member_roles mr"
+                + " join workspace_roles r on r.id=mr.role_id and"
+                + " r.workspace_company_id=mr.workspace_company_id where mr.workspace_membership_id"
+                + " in ("
+                + slots
+                + ") order by r.name,r.id",
+            members.content().stream().map(m -> m.get("id")).toArray())) {
+      UUID member = (UUID) row.get("workspace_membership_id");
+      Map<String, Object> role = new LinkedHashMap<>(row);
+      role.remove("workspace_membership_id");
+      roles.computeIfAbsent(member, ignored -> new ArrayList<>()).add(role);
+    }
+    return withValues(members, "roles", roles);
+  }
+
+  private PageResponse<Map<String, Object>> withValues(
+      PageResponse<Map<String, Object>> page, String field, Map<UUID, ? extends List<?>> values) {
+    var content =
+        page.content().stream()
+            .map(
+                row -> {
+                  Map<String, Object> enriched = new LinkedHashMap<>(row);
+                  var value = values.get((UUID) row.get("id"));
+                  enriched.put(field, value == null ? List.of() : value);
+                  return enriched;
+                })
+            .toList();
+    return new PageResponse<>(
+        content, page.page(), page.size(), page.totalElements(), page.totalPages());
   }
 
   private Map<String, Object> one(String sql, Object... args) {

@@ -1,6 +1,7 @@
 package com.supplytrace.modules.company.application;
 
 import com.supplytrace.modules.access.application.AuthorizationService;
+import com.supplytrace.modules.access.application.CompanyRoleAssignmentService;
 import com.supplytrace.modules.company.api.CompanyDtos.*;
 import com.supplytrace.modules.company.domain.*;
 import com.supplytrace.modules.company.infrastructure.*;
@@ -23,6 +24,7 @@ public class CompanyService {
   private final CurrentActorProvider actors;
   private final IdentityService identity;
   private final AuthorizationService authz;
+  private final CompanyRoleAssignmentService companyAssignments;
   private final AuditLogService audit;
   private final OutboxService outbox;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
@@ -82,17 +84,25 @@ public class CompanyService {
 
   @Transactional
   public void review(UUID company, UUID request, boolean approve) {
+    review(company, request, approve, null);
+  }
+
+  @Transactional
+  public void review(UUID company, UUID request, boolean approve, Set<UUID> roleIds) {
     var initial = operations.requestRow(company, request, false);
     UUID candidate = (UUID) initial.get("user_id");
     if (approve) identity.lockActiveUser(candidate);
     lock(company);
+    authz.require(authz.canCompany(company, "COMPANY:member.manage"));
     var row = operations.requestRow(company, request, true);
     if (!"PENDING".equals(row.get("status")))
       throw new ConflictException("Join request is no longer pending.");
     if (approve) {
       if (operations.attached(candidate))
         throw new ConflictException("Applicant already belongs to a company.");
-      operations.addMember(company, candidate);
+      UUID membership = operations.addMember(company, candidate);
+      if (roleIds != null && !roleIds.isEmpty())
+        companyAssignments.assign(company, membership, roleIds, actors.current().userId());
     }
     operations.review(request, approve ? "APPROVED" : "REJECTED", actors.current().userId());
     audit.record(

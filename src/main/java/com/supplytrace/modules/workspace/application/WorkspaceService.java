@@ -68,6 +68,8 @@ public class WorkspaceService {
     var company = authz.company();
     companies.lockActiveCompany(company.companyId());
     lock(workspace);
+    if (operations.pendingRequest(workspace, company.companyId()))
+      throw new ConflictException("A pending join request already exists for this workspace.");
     if (operations.participating(company.companyId(), workspace))
       throw new ConflictException("Company is already participating or suspended.");
     UUID request =
@@ -167,6 +169,16 @@ public class WorkspaceService {
   @Transactional(readOnly = true)
   public PageResponse<Map<String, Object>> list(Pageable page) {
     return operations.list(authz.company().companyId(), page);
+  }
+
+  @Transactional(readOnly = true)
+  public PageResponse<Map<String, Object>> discover(String q, Pageable page) {
+    return operations.discover(authz.company().companyId(), q, page);
+  }
+
+  @Transactional(readOnly = true)
+  public PageResponse<Map<String, Object>> myJoinRequests(Pageable page) {
+    return operations.myJoinRequests(authz.company().companyId(), page);
   }
 
   @Transactional(readOnly = true)

@@ -117,7 +117,14 @@ public class AccessQueryRepository {
 
   public List<Map<String, Object>> permissionCatalog() {
     return jdbc.queryForList(
-        "select code,scope,description from permissions where is_active order by scope,code");
+        """
+        select p.code,p.scope,p.description,b.code as bundle_code
+        from permissions p
+        left join permission_bundle_permissions bp on bp.permission_code=p.code
+        left join permission_bundles b on b.id=bp.bundle_id
+        where p.is_active
+        order by p.scope,p.code
+        """);
   }
 
   public List<String> bundles(UUID company) {
