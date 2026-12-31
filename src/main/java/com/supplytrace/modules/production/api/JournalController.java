@@ -36,6 +36,13 @@ public class JournalController {
     return journals.list(companyId, cycleId, page);
   }
 
+  @GetMapping("/journals/{journalId}/revisions")
+  @PreAuthorize("@authz.isCompanyMember(#companyId)")
+  public PageResponse<RevisionView> revisions(
+      @PathVariable UUID companyId, @PathVariable UUID journalId, Pageable page) {
+    return journals.revisions(companyId, journalId, page);
+  }
+
   @PostMapping("/journals/{journalId}/revisions")
   @PreAuthorize("@authz.canCompany(#companyId,'COMPANY:journal.submit')")
   @ResponseStatus(HttpStatus.CREATED)

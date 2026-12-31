@@ -12,6 +12,7 @@ import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.web.PageResponse;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,104 +23,162 @@ public class ProductMappingService {
   private final ProductMappingRepository mappings;
   private final SupplierProductRepository suppliers;
   private final WorkspaceProductRepository products;
+  private final ProductService productService;
   private final WorkspaceService workspaces;
   private final CompanyService companies;
   private final AuthorizationService authz;
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
 
+  @Transactional(readOnly = true)
+  public List<MappingWorkspace> mappingWorkspaces(UUID company, UUID product) {
+    suppliers.findByIdAndCompanyId(product, company).orElseThrow(ProductMappingService::missing);
+    return mappings.mappingWorkspaces(company, product).stream()
+        .map(
+            row ->
+                new MappingWorkspace(
+                    row.workspaceId(),
+                    row.workspaceName(),
+                    row.ownerCompanyName(),
+                    authz.canWorkspace(row.workspaceId(), "WORKSPACE:mapping.request"),
+                    row.hasPendingProposal(),
+                    row.approvedCount()))
+        .toList();
+  }
+
   @Transactional
   public MappingView request(UUID workspace, MappingRequest input) {
-    UUID company = authz.company().companyId();
+    return propose(authz.company().companyId(), input.supplierProductId(), List.of(workspace))
+        .getFirst();
+  }
+
+  @Transactional
+  public List<MappingView> propose(UUID company, UUID product, List<UUID> workspaceIds) {
     companies.lockActiveCompanyWithBundle(company, "SUPPLY");
-    workspaces.lockForAccess(workspace);
-    workspaces.requireActiveParticipant(workspace, company);
-    var source =
-        suppliers
-            .findByIdAndCompanyId(input.supplierProductId(), company)
-            .orElseThrow(() -> missing());
-    var target =
-        products
-            .findByIdAndWorkspaceId(input.workspaceProductId(), workspace)
-            .orElseThrow(() -> missing());
-    active(source.getStatus(), target.getStatus());
-    var existing =
-        mappings.findBySupplierProductIdAndWorkspaceProductId(source.getId(), target.getId());
-    var mapping =
-        existing.orElseGet(
-            () -> new ProductMapping(source.getId(), target.getId(), actors.current().userId()));
-    String previous = mapping.getStatus().name();
-    if (existing.isPresent()) {
-      if (mapping.getStatus() != MappingStatus.REJECTED
-          && mapping.getStatus() != MappingStatus.DISABLED)
-        throw new ConflictException("Mapping is already pending or approved.");
-      mapping.requestAgain(actors.current().userId());
+    requireActiveSource(product, company);
+    // All requests acquire the supplier lock first, then each workspace once in UUID order.
+    var ordered = workspaceIds.stream().distinct().sorted().toList();
+    for (UUID workspace : ordered) {
+      workspaces.lockForAccess(workspace);
+      authz.require(authz.canWorkspace(workspace, "WORKSPACE:mapping.request"));
+      workspaces.requireActiveParticipant(workspace, company);
     }
-    if (workspaces.ownerCompany(workspace).equals(company)
-        && authz.canWorkspace(workspace, "WORKSPACE:mapping.approve"))
-      mapping.review(
-          MappingStatus.APPROVED,
-          actors.current().userId(),
-          "Internal mapping approved by authorized requester.");
-    mappings.saveAndFlush(mapping);
-    record(workspace, mapping, "MAPPING_REQUESTED", previous);
-    return MappingView.from(mapping);
+    if (mappings.pendingUnassigned(ordered, product))
+      throw new ConflictException("An unassigned proposal is already pending for this product.");
+
+    UUID actor = actors.current().userId();
+    var proposals = ordered.stream().map(ws -> new ProductMapping(ws, product, actor)).toList();
+    mappings.saveAllAndFlush(proposals);
+    for (var mapping : proposals) {
+      record(actor, company, mapping, "MAPPING_REQUESTED", MappingStatus.PENDING);
+    }
+    return mappings.views(proposals.stream().map(ProductMapping::getId).toList());
   }
 
   @Transactional(readOnly = true)
   public PageResponse<MappingView> list(UUID workspace, Pageable page) {
     UUID company = authz.company().companyId();
     return PageResponse.from(
-        mappings
-            .visible(workspace, company, workspaces.ownerCompany(workspace).equals(company), page)
-            .map(MappingView::from));
+        mappings.visible(
+            workspace,
+            company,
+            workspaces.ownerCompany(workspace).equals(company),
+            PageRequest.of(page.getPageNumber(), page.getPageSize())));
   }
 
   @Transactional
-  public MappingView review(UUID workspace, UUID id, MappingStatus next, String note) {
-    // A scalar lookup avoids caching an unlocked mapping in Hibernate before serialization.
+  public MappingView approve(UUID workspace, UUID id, ApproveRequest input) {
+    // Lock the supplier before the workspace, then read the mapping's current state.
     UUID company =
         mappings.sourceCompany(workspace, id).orElseThrow(ProductMappingService::missing);
-    if (next == MappingStatus.APPROVED) companies.lockActiveCompanyWithBundle(company, "SUPPLY");
+    companies.lockActiveCompanyWithBundle(company, "SUPPLY");
     workspaces.lockForAccess(workspace);
-    if (next == MappingStatus.APPROVED) workspaces.requireActiveParticipant(workspace, company);
-    var mapping = mappings.findById(id).orElseThrow(ProductMappingService::missing);
-    var target =
-        products
-            .findByIdAndWorkspaceId(mapping.getWorkspaceProductId(), workspace)
-            .orElseThrow(ProductMappingService::missing);
-    var source =
-        suppliers
-            .findById(mapping.getSupplierProductId())
-            .orElseThrow(ProductMappingService::missing);
-    String previous = mapping.getStatus().name();
-    if (next == MappingStatus.DISABLED) {
-      if (mapping.getStatus() != MappingStatus.APPROVED)
-        throw new ConflictException("Only approved mappings can be disabled.");
+    workspaces.requireActiveParticipant(workspace, company);
+    var mapping = load(workspace, id, MappingStatus.PENDING);
+    requireActiveSource(mapping.getSupplierProductId(), company);
+
+    UUID target = input.workspaceProductId();
+    if (target == null && input.newWorkspaceProduct() == null)
+      throw new BusinessRuleException("A workspace product is required for approval.");
+    if (target != null && input.newWorkspaceProduct() != null)
+      throw new BusinessRuleException("Choose an existing product or create a new one, not both.");
+    if (input.newWorkspaceProduct() != null) {
+      authz.require(authz.canWorkspace(workspace, "WORKSPACE:product.manage"));
+      target = productService.createProduct(workspace, input.newWorkspaceProduct()).id();
     } else {
-      if (mapping.getStatus() != MappingStatus.PENDING)
-        throw new ConflictException("Only pending mappings can be reviewed.");
-      if (next == MappingStatus.APPROVED) active(source.getStatus(), target.getStatus());
+      requireActiveTarget(workspace, target);
     }
-    mapping.review(next, actors.current().userId(), note);
-    record(workspace, mapping, "MAPPING_" + next.name(), previous);
-    return MappingView.from(mapping);
+    requireAvailablePair(mapping, target);
+    mapping.approve(target, actors.current().userId(), input.note());
+    return saveAndView(mapping, "MAPPING_APPROVED", MappingStatus.PENDING);
   }
 
-  private void record(UUID workspace, ProductMapping m, String action, String previous) {
+  @Transactional
+  public MappingView reject(UUID workspace, UUID id, String note) {
+    workspaces.lockForAccess(workspace);
+    var mapping = load(workspace, id, MappingStatus.PENDING);
+    mapping.reject(note);
+    return saveAndView(mapping, "MAPPING_REJECTED", MappingStatus.PENDING);
+  }
+
+  @Transactional
+  public MappingView disable(UUID workspace, UUID id, String note) {
+    workspaces.lockForAccess(workspace);
+    var mapping = load(workspace, id, MappingStatus.APPROVED);
+    mapping.disable(note);
+    return saveAndView(mapping, "MAPPING_DISABLED", MappingStatus.APPROVED);
+  }
+
+  private ProductMapping load(UUID workspace, UUID id, MappingStatus required) {
+    var mapping =
+        mappings.findByIdAndWorkspaceId(id, workspace).orElseThrow(ProductMappingService::missing);
+    if (mapping.getStatus() != required)
+      throw new ConflictException(
+          required == MappingStatus.APPROVED
+              ? "Only approved mappings can be disabled."
+              : "Only pending mappings can be reviewed.");
+    return mapping;
+  }
+
+  private void requireActiveSource(UUID source, UUID company) {
+    var product =
+        suppliers.findByIdAndCompanyId(source, company).orElseThrow(ProductMappingService::missing);
+    if (product.getStatus() != CatalogStatus.ACTIVE)
+      throw new BusinessRuleException("Both products must be active.");
+  }
+
+  private void requireActiveTarget(UUID workspace, UUID target) {
+    var product =
+        products
+            .findByIdAndWorkspaceId(target, workspace)
+            .orElseThrow(ProductMappingService::missing);
+    if (product.getStatus() != CatalogStatus.ACTIVE)
+      throw new BusinessRuleException("Both products must be active.");
+  }
+
+  private void requireAvailablePair(ProductMapping mapping, UUID target) {
+    if (mappings.activePairExists(mapping.getSupplierProductId(), target, mapping.getId()))
+      throw new ConflictException("Mapping is already pending or approved.");
+  }
+
+  private MappingView saveAndView(ProductMapping mapping, String action, MappingStatus previous) {
+    mappings.saveAndFlush(mapping);
+    record(actors.current().userId(), authz.company().companyId(), mapping, action, previous);
+    return mappings
+        .view(mapping.getWorkspaceId(), mapping.getId())
+        .orElseThrow(ProductMappingService::missing);
+  }
+
+  private void record(
+      UUID actor, UUID company, ProductMapping mapping, String action, MappingStatus previous) {
     audit.record(
-        actors.current().userId(),
-        authz.company().companyId(),
-        workspace,
+        actor,
+        company,
+        mapping.getWorkspaceId(),
         action,
         "PRODUCT_MAPPING",
-        m.getId(),
-        Map.of("previousStatus", previous, "status", m.getStatus().name()));
-  }
-
-  private void active(CatalogStatus a, CatalogStatus b) {
-    if (a != CatalogStatus.ACTIVE || b != CatalogStatus.ACTIVE)
-      throw new BusinessRuleException("Both products must be active.");
+        mapping.getId(),
+        Map.of("previousStatus", previous.name(), "status", mapping.getStatus().name()));
   }
 
   private static ResourceNotFoundException missing() {

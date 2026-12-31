@@ -30,20 +30,22 @@ select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? o
             company))) throw new ResourceNotFoundException("Transport opportunity was not found.");
   }
 
-  public record MarketTrip(UUID id, String pickupSnapshot, Instant bidDeadline) {}
+  public record MarketTrip(UUID id, String code, String pickupSnapshot, Instant bidDeadline) {}
 
-  public record MarketStop(UUID tripId, String destinationSnapshot) {}
+  public record MarketStop(
+      UUID tripId, UUID stopId, int sequenceNumber, String destinationSnapshot) {}
 
   public record MarketWeight(UUID tripId, BigDecimal weightKg) {}
 
   public List<MarketTrip> market(UUID company, Pageable p) {
     return jdbc.query(
-        "select id,pickup_snapshot,bid_deadline from trips where status='OPEN_FOR_BIDDING' and"
+        "select id,code,pickup_snapshot,bid_deadline from trips where status='OPEN_FOR_BIDDING' and"
             + " organizer_company_id<>? and bid_deadline>clock_timestamp() order by created_at,id"
             + " limit ? offset ?",
         (r, n) ->
             new MarketTrip(
                 r.getObject("id", UUID.class),
+                r.getString("code"),
                 r.getString("pickup_snapshot"),
                 r.getTimestamp("bid_deadline").toInstant()),
         company,
@@ -51,18 +53,51 @@ select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? o
         p.getOffset());
   }
 
-  public List<MarketStop> stops(List<UUID> ids) {
+  public Map<UUID, MarketTrip> tripsByIds(Collection<UUID> ids) {
+    if (ids.isEmpty()) return Map.of();
+    var rows =
+        named.query(
+            "select id,code,pickup_snapshot,bid_deadline from trips where id in (:ids)",
+            Map.of("ids", ids),
+            (r, n) ->
+                new MarketTrip(
+                    r.getObject("id", UUID.class),
+                    r.getString("code"),
+                    r.getString("pickup_snapshot"),
+                    r.getTimestamp("bid_deadline") == null
+                        ? null
+                        : r.getTimestamp("bid_deadline").toInstant()));
+    Map<UUID, MarketTrip> result = new HashMap<>();
+    rows.forEach(row -> result.put(row.id(), row));
+    return result;
+  }
+
+  public List<MarketStop> stops(Collection<UUID> ids) {
     if (ids.isEmpty()) return List.of();
     return named.query(
-        "select trip_id,destination_snapshot from trip_stops where trip_id in (:ids) order by"
-            + " trip_id,sequence_number",
+        "select trip_id,id,sequence_number,destination_snapshot from trip_stops where trip_id in"
+            + " (:ids) and status<>'CANCELLED' order by trip_id,sequence_number",
         Map.of("ids", ids),
         (r, n) ->
             new MarketStop(
-                r.getObject("trip_id", UUID.class), r.getString("destination_snapshot")));
+                r.getObject("trip_id", UUID.class), r.getObject("id", UUID.class),
+                r.getInt("sequence_number"), r.getString("destination_snapshot")));
   }
 
-  public List<MarketWeight> weights(List<UUID> ids) {
+  public Map<UUID, BigDecimal> stopWeights(Collection<UUID> ids) {
+    if (ids.isEmpty()) return Map.of();
+    Map<UUID, BigDecimal> result = new HashMap<>();
+    named.query(
+        "select stop_id,case when count(*) filter(where transport_weight_kg is null)>0 then null"
+            + " else sum(transport_weight_kg) end as weight_kg from trip_batches where trip_id in"
+            + " (:ids) and released_at is null group by stop_id",
+        Map.of("ids", ids),
+        (org.springframework.jdbc.core.RowCallbackHandler)
+            r -> result.put(r.getObject("stop_id", UUID.class), r.getBigDecimal("weight_kg")));
+    return result;
+  }
+
+  public List<MarketWeight> weights(Collection<UUID> ids) {
     if (ids.isEmpty()) return List.of();
     return named.query(
         "select trip_id,case when count(*) filter(where transport_weight_kg is null)>0 then null"

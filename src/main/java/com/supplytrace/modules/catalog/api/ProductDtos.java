@@ -1,6 +1,8 @@
 package com.supplytrace.modules.catalog.api;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.supplytrace.modules.catalog.domain.*;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.time.Instant;
 import java.util.*;
@@ -63,7 +65,29 @@ public final class ProductDtos {
       String status,
       long version) {}
 
-  public record MappingRequest(@NotNull UUID supplierProductId, @NotNull UUID workspaceProductId) {}
+  public record MappingRequest(@NotNull UUID supplierProductId) {
+    // Do not silently accept legacy requests that expect a target or automatic approval.
+    @JsonAnySetter
+    public void rejectUnknownField(String field, Object value) {
+      throw new IllegalArgumentException("Only supplierProductId is accepted.");
+    }
+  }
+
+  public record MappingProposalsRequest(
+      @NotEmpty @Size(max = 50) List<@NotNull UUID> workspaceIds) {}
+
+  public record MappingWorkspace(
+      UUID workspaceId,
+      String workspaceName,
+      String ownerCompanyName,
+      boolean canRequest,
+      boolean hasPendingProposal,
+      long approvedCount) {}
+
+  public record ApproveRequest(
+      UUID workspaceProductId,
+      @Valid WorkspaceCreate newWorkspaceProduct,
+      @Size(max = 2000) String note) {}
 
   public record Review(@Size(max = 2000) String note) {}
 
@@ -76,18 +100,18 @@ public final class ProductDtos {
       Instant requestedAt,
       UUID approvedBy,
       Instant approvedAt,
-      String reviewNote) {
-    public static MappingView from(ProductMapping m) {
-      return new MappingView(
-          m.getId(),
-          m.getSupplierProductId(),
-          m.getWorkspaceProductId(),
-          m.getStatus().name(),
-          m.getRequestedBy(),
-          m.getRequestedAt(),
-          m.getApprovedBy(),
-          m.getApprovedAt(),
-          m.getReviewNote());
-    }
-  }
+      String reviewNote,
+      UUID workspaceId,
+      UUID supplierCompanyId,
+      String supplierCompanyName,
+      String supplierProductCode,
+      String supplierProductName,
+      String supplierProductDescription,
+      String supplierProductStatus,
+      String workspaceProductCode,
+      String workspaceProductName,
+      String workspaceProductStatus,
+      UUID unitId,
+      String unitCode,
+      String unitName) {}
 }

@@ -14,6 +14,12 @@ public interface TripCargoRepository extends JpaRepository<TripCargo, UUID> {
 
   List<TripCargo> findByTripIdAndReleasedAtIsNull(UUID trip);
 
+  List<TripCargo> findByStopIdAndReleasedAtIsNull(UUID stopId);
+
+  boolean existsByStopIdAndReleasedAtIsNull(UUID stopId);
+
+  boolean existsByStopId(UUID stopId);
+
   Optional<TripCargo> findByIdAndTripId(UUID id, UUID trip);
 
   Optional<TripCargo> findByBatchIdAndReleasedAtIsNull(UUID batch);

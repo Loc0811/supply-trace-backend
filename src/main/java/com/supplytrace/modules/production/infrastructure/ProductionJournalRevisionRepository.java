@@ -15,6 +15,9 @@ public interface ProductionJournalRevisionRepository
 
   Optional<ProductionJournalRevision> findFirstByJournalIdOrderByRevisionNumberDesc(UUID journal);
 
+  Page<ProductionJournalRevision> findByJournalIdOrderByRevisionNumberDesc(
+      UUID journalId, Pageable page);
+
   Optional<ProductionJournalRevision> findByJournalIdAndPublishedTrue(UUID journal);
 
   Optional<ProductionJournalRevision> findByIdAndJournalId(UUID id, UUID journal);

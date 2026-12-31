@@ -12,13 +12,15 @@ public final class TripDtos {
   public record Create(
       @NotNull UUID pickupSupplierCompanyId,
       @NotNull UUID pickupLocationId,
-      @NotBlank @Pattern(regexp = "INTERNAL|DIRECT|BIDDING") String selectionMethod,
+      @Pattern(regexp = "INTERNAL|DIRECT|BIDDING") String selectionMethod,
       Instant bidDeadline) {}
 
   public record Stop(
       @NotNull UUID workspaceId,
       @NotNull UUID destinationLocationId,
       @Positive Integer sequenceNumber) {}
+
+  public record StopOrder(@NotEmpty List<@NotNull UUID> stopIds) {}
 
   public record Cargo(
       @NotNull UUID stopId,
@@ -36,7 +38,12 @@ public final class TripDtos {
       Instant completedAt) {}
 
   public record CargoView(
-      UUID id, UUID stopId, UUID batchId, BigDecimal transportWeightKg, String status) {}
+      UUID id,
+      UUID stopId,
+      UUID batchId,
+      BigDecimal transportWeightKg,
+      String status,
+      String batchCode) {}
 
   public record View(
       UUID id,

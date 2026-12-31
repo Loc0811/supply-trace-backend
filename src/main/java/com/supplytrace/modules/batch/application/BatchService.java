@@ -12,9 +12,11 @@ import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
 import com.supplytrace.shared.web.PageResponse;
+import java.math.BigDecimal;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +41,8 @@ public class BatchService {
 
   @Transactional(readOnly = true)
   public PageResponse<View> workspace(UUID workspace, Pageable page) {
-    return page(batches.byWorkspace(workspace, page));
+    return page(
+        batches.byWorkspace(workspace, PageRequest.of(page.getPageNumber(), page.getPageSize())));
   }
 
   @Transactional(readOnly = true)
@@ -95,11 +98,14 @@ public class BatchService {
     var locked = lock(company, id);
     var b = locked.batch();
     state(b, "PREPARING");
+    BigDecimal requested = locked.order().requestedQuantity();
+    BigDecimal maxAllowed = requested.multiply(new BigDecimal("1.1"));
     if (b.getProductionCycleId() == null
         || b.getPreparedQuantity() == null
-        || b.getPreparedQuantity().compareTo(locked.order().requestedQuantity()) != 0)
+        || b.getPreparedQuantity().compareTo(requested) < 0
+        || b.getPreparedQuantity().compareTo(maxAllowed) > 0)
       throw new BusinessRuleException(
-          "Production cycle and exact requested quantity are required before READY.");
+          "Production cycle and prepared quantity within 100%..110% of requested quantity are required before READY.");
     production.requireUsableCycle(b.getProductionCycleId(), company, b.getSupplierProductId());
     catalog.validateQuantityForUnit(b.getUnitId(), b.getPreparedQuantity());
     for (UUID revision : operations.certificates(id))

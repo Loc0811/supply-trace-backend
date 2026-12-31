@@ -11,6 +11,7 @@ import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
 import com.supplytrace.shared.web.PageResponse;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.*;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -45,21 +46,32 @@ public class TransportSelectionService {
       UUID id,
       UUID tripId,
       UUID transporterCompanyId,
+      String transporterCompanyName,
       BigDecimal offeredPrice,
       String status,
       Instant expiresAt,
-      Instant respondedAt) {}
+      Instant respondedAt,
+      String tripCode,
+      BigDecimal transportWeightKg,
+      BigDecimal estimatedDistanceKm,
+      MarketLocation pickup,
+      List<MarketStopView> stops) {}
 
   public record RevisionView(
       UUID id, int revisionNumber, BigDecimal tripPrice, boolean current, Instant submittedAt) {}
 
   public record BidView(
-      UUID id, UUID transporterCompanyId, String status, List<RevisionView> revisions) {}
+      UUID id,
+      UUID transporterCompanyId,
+      String transporterCompanyName,
+      String status,
+      List<RevisionView> revisions) {}
 
   public record AwardView(
       UUID id,
       UUID tripId,
       UUID transporterCompanyId,
+      String transporterCompanyName,
       BigDecimal tripPrice,
       String status,
       Instant selectedAt,
@@ -72,17 +84,36 @@ public class TransportSelectionService {
       List<String> destinationProvinces,
       int stopCount,
       BigDecimal transportWeightKg,
-      Instant bidDeadline) {}
+      Instant bidDeadline,
+      String tripCode,
+      BigDecimal estimatedDistanceKm,
+      MarketLocation pickup,
+      List<MarketStopView> stops) {}
+
+  public record MarketLocation(
+      String province, String address, Double latitude, Double longitude) {}
+
+  public record MarketStopView(
+      int sequenceNumber,
+      String province,
+      String address,
+      Double latitude,
+      Double longitude,
+      BigDecimal transportWeightKg) {}
+
+  private record Route(
+      MarketLocation pickup,
+      List<MarketStopView> stops,
+      BigDecimal transportWeightKg,
+      BigDecimal estimatedDistanceKm) {}
 
   @Transactional
   public void internal(UUID trip) {
     var t = locks.lockReferences(trip);
     manage(t);
     state(t, "MANIFEST_LOCKED");
-    if (!t.getSelectionMethod().equals("INTERNAL"))
-      throw new BusinessRuleException("Internal dispatch requires INTERNAL selection.");
     operations.bundle(t.getOrganizerCompanyId(), "TRANSPORT");
-    t.carrier(t.getOrganizerCompanyId());
+    t.internal(t.getOrganizerCompanyId());
     record(t, "TRANSPORT_ASSIGNED_INTERNAL", null);
   }
 
@@ -90,10 +121,7 @@ public class TransportSelectionService {
   public InvitationView invite(UUID trip, Invitation in) {
     var t = locks.lockReferences(trip, null, in.transporterCompanyId(), null);
     manage(t);
-    boolean directState =
-        Set.of("MANIFEST_LOCKED", "OPEN_DIRECT").contains(t.getStatus())
-            && t.getSelectionMethod().equals("DIRECT");
-    if (!directState && !t.getStatus().equals("BIDDING_CLOSED"))
+    if (!Set.of("MANIFEST_LOCKED", "OPEN_DIRECT", "BIDDING_CLOSED").contains(t.getStatus()))
       throw new ConflictException("Trip is not open for direct transport.");
     if (in.transporterCompanyId().equals(t.getOrganizerCompanyId()))
       throw new BusinessRuleException("Use INTERNAL dispatch for organizer's own fleet.");
@@ -308,9 +336,11 @@ public class TransportSelectionService {
   public List<InvitationView> invitations(UUID trip) {
     boolean org = organizer(trip);
     market.requireVisible(trip, authz.company().companyId());
-    return invitations.visible(trip, authz.company().companyId(), org).stream()
-        .map(this::view)
-        .toList();
+    var rows = invitations.visible(trip, authz.company().companyId(), org);
+    var names =
+        operations.companyNames(
+            rows.stream().map(TransportInvitation::getTransporterCompanyId).toList());
+    return rows.stream().map(i -> view(i, names)).toList();
   }
 
   @Transactional(readOnly = true)
@@ -330,7 +360,9 @@ public class TransportSelectionService {
                     bb.stream().map(TransportBid::getId).toList())
                 .stream()
                 .collect(Collectors.groupingBy(TransportBidRevision::getBidId));
-    return bb.stream().map(b -> bidView(b, rr.getOrDefault(b.getId(), List.of()))).toList();
+    var names =
+        operations.companyNames(bb.stream().map(TransportBid::getTransporterCompanyId).toList());
+    return bb.stream().map(b -> bidView(b, rr.getOrDefault(b.getId(), List.of()), names)).toList();
   }
 
   @Transactional(readOnly = true)
@@ -338,42 +370,51 @@ public class TransportSelectionService {
     boolean org = organizer(trip);
     UUID company = authz.company().companyId();
     market.requireVisible(trip, company);
-    return awards.findByTripId(trip).stream()
-        .filter(a -> org || a.getTransporterCompanyId().equals(company))
-        .map(this::view)
-        .toList();
+    var rows =
+        awards.findByTripId(trip).stream()
+            .filter(a -> org || a.getTransporterCompanyId().equals(company))
+            .toList();
+    var names =
+        operations.companyNames(
+            rows.stream().map(TransportAward::getTransporterCompanyId).toList());
+    return rows.stream().map(a -> view(a, names)).toList();
   }
 
   @Transactional(readOnly = true)
   public PageResponse<InvitationView> mine(Pageable page) {
+    var rows = invitations.findByTransporterCompanyId(authz.company().companyId(), page);
+    var names =
+        operations.companyNames(
+            rows.getContent().stream().map(TransportInvitation::getTransporterCompanyId).toList());
+    var tripRows =
+        market.tripsByIds(
+            rows.getContent().stream().map(TransportInvitation::getTripId).distinct().toList());
+    var routes = routes(tripRows.values());
     return PageResponse.from(
-        invitations.findByTransporterCompanyId(authz.company().companyId(), page).map(this::view));
+        rows.map(i -> view(i, names, tripRows.get(i.getTripId()), routes.get(i.getTripId()))));
   }
 
   @Transactional(readOnly = true)
   public PageResponse<MarketView> market(Pageable p) {
     UUID company = authz.company().companyId();
     var trips = market.market(company, p);
-    var ids = trips.stream().map(TransportMarketRepository.MarketTrip::id).toList();
-    Map<UUID, List<String>> destinations = new HashMap<>();
-    for (var stop : market.stops(ids))
-      destinations
-          .computeIfAbsent(stop.tripId(), k -> new ArrayList<>())
-          .add(province(stop.destinationSnapshot()));
-    Map<UUID, java.math.BigDecimal> weights = new HashMap<>();
-    for (var weight : market.weights(ids)) weights.put(weight.tripId(), weight.weightKg());
+    var routes = routes(trips);
     var rows =
         trips.stream()
             .map(
                 t -> {
-                  var places = destinations.getOrDefault(t.id(), List.of());
+                  var route = routes.get(t.id());
                   return new MarketView(
                       t.id(),
-                      province(t.pickupSnapshot()),
-                      places.stream().distinct().toList(),
-                      places.size(),
-                      weights.get(t.id()),
-                      t.bidDeadline());
+                      route.pickup().province(),
+                      route.stops().stream().map(MarketStopView::province).distinct().toList(),
+                      route.stops().size(),
+                      route.transportWeightKg(),
+                      t.bidDeadline(),
+                      t.code(),
+                      route.estimatedDistanceKm(),
+                      route.pickup(),
+                      route.stops());
                 })
             .toList();
     long total = market.count(company);
@@ -385,13 +426,75 @@ public class TransportSelectionService {
         (int) ((total + p.getPageSize() - 1) / p.getPageSize()));
   }
 
-  private String province(String snapshot) {
-    var n = json.readTree(snapshot);
-    if (!n.hasNonNull("latitude") || !n.hasNonNull("longitude")) return "Chưa xác định";
-    return provinces
-        .lookup(n.get("latitude").asDouble(), n.get("longitude").asDouble())
-        .map(ProvinceIndex.Province::name)
-        .orElse("Ngoài dữ liệu tỉnh VN");
+  private Map<UUID, Route> routes(Collection<TransportMarketRepository.MarketTrip> trips) {
+    if (trips.isEmpty()) return Map.of();
+    var ids = trips.stream().map(TransportMarketRepository.MarketTrip::id).toList();
+    var weights = market.stopWeights(ids);
+    Map<UUID, List<MarketStopView>> stopsByTrip = new HashMap<>();
+    for (var stop : market.stops(ids)) {
+      var location = location(stop.destinationSnapshot());
+      stopsByTrip
+          .computeIfAbsent(stop.tripId(), key -> new ArrayList<>())
+          .add(
+              new MarketStopView(
+                  stop.sequenceNumber(),
+                  location.province(),
+                  location.address(),
+                  location.latitude(),
+                  location.longitude(),
+                  weights.get(stop.stopId())));
+    }
+    Map<UUID, BigDecimal> totalWeights = new HashMap<>();
+    for (var weight : market.weights(ids)) totalWeights.put(weight.tripId(), weight.weightKg());
+    Map<UUID, Route> result = new HashMap<>();
+    for (var trip : trips) {
+      var pickup = location(trip.pickupSnapshot());
+      var stops = List.copyOf(stopsByTrip.getOrDefault(trip.id(), List.of()));
+      result.put(
+          trip.id(),
+          new Route(pickup, stops, totalWeights.get(trip.id()), distance(pickup, stops)));
+    }
+    return result;
+  }
+
+  private MarketLocation location(String snapshot) {
+    var node = snapshot == null ? json.createObjectNode() : json.readTree(snapshot);
+    Double latitude = coordinate(node, "latitude", 90);
+    Double longitude = coordinate(node, "longitude", 180);
+    String province =
+        latitude == null || longitude == null
+            ? "Chưa xác định"
+            : provinces
+                .lookup(latitude, longitude)
+                .map(ProvinceIndex.Province::name)
+                .orElse("Ngoài dữ liệu tỉnh VN");
+    String address =
+        node != null && node.hasNonNull("address") && node.get("address").isString()
+            ? node.get("address").asString()
+            : null;
+    return new MarketLocation(province, address, latitude, longitude);
+  }
+
+  private Double coordinate(JsonNode node, String field, double limit) {
+    if (node == null || !node.hasNonNull(field) || !node.get(field).isNumber()) return null;
+    double value = node.get(field).asDouble();
+    return Double.isFinite(value) && Math.abs(value) <= limit ? value : null;
+  }
+
+  private BigDecimal distance(MarketLocation pickup, List<MarketStopView> stops) {
+    if (pickup.latitude() == null || pickup.longitude() == null) return null;
+    double latitude = pickup.latitude(), longitude = pickup.longitude(), total = 0;
+    for (var stop : stops) {
+      if (stop.latitude() == null || stop.longitude() == null) return null;
+      double start = Math.toRadians(latitude), end = Math.toRadians(stop.latitude());
+      double sinLat = Math.sin((end - start) / 2);
+      double sinLon = Math.sin(Math.toRadians(stop.longitude() - longitude) / 2);
+      double a = sinLat * sinLat + Math.cos(start) * Math.cos(end) * sinLon * sinLon;
+      total += 6371.0088 * 2 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, a))));
+      latitude = stop.latitude();
+      longitude = stop.longitude();
+    }
+    return BigDecimal.valueOf(total).setScale(1, RoundingMode.HALF_UP);
   }
 
   private boolean organizer(UUID trip) {
@@ -424,20 +527,43 @@ public class TransportSelectionService {
   }
 
   private InvitationView view(TransportInvitation i) {
+    return view(i, operations.companyNames(List.of(i.getTransporterCompanyId())));
+  }
+
+  private InvitationView view(TransportInvitation i, Map<UUID, String> names) {
+    return view(i, names, null, null);
+  }
+
+  private InvitationView view(
+      TransportInvitation i,
+      Map<UUID, String> names,
+      TransportMarketRepository.MarketTrip trip,
+      Route route) {
     return new InvitationView(
         i.getId(),
         i.getTripId(),
         i.getTransporterCompanyId(),
+        names.get(i.getTransporterCompanyId()),
         i.getOfferedPrice(),
         i.getStatus(),
         i.getExpiresAt(),
-        i.getRespondedAt());
+        i.getRespondedAt(),
+        trip == null ? null : trip.code(),
+        route == null ? null : route.transportWeightKg(),
+        route == null ? null : route.estimatedDistanceKm(),
+        route == null ? null : route.pickup(),
+        route == null ? null : route.stops());
   }
 
   private BidView bidView(TransportBid b, List<TransportBidRevision> r) {
+    return bidView(b, r, operations.companyNames(List.of(b.getTransporterCompanyId())));
+  }
+
+  private BidView bidView(TransportBid b, List<TransportBidRevision> r, Map<UUID, String> names) {
     return new BidView(
         b.getId(),
         b.getTransporterCompanyId(),
+        names.get(b.getTransporterCompanyId()),
         b.getStatus(),
         r.stream()
             .map(
@@ -452,10 +578,15 @@ public class TransportSelectionService {
   }
 
   private AwardView view(TransportAward a) {
+    return view(a, operations.companyNames(List.of(a.getTransporterCompanyId())));
+  }
+
+  private AwardView view(TransportAward a, Map<UUID, String> names) {
     return new AwardView(
         a.getId(),
         a.getTripId(),
         a.getTransporterCompanyId(),
+        names.get(a.getTransporterCompanyId()),
         a.getTripPrice(),
         a.getStatus(),
         a.getSelectedAt(),
