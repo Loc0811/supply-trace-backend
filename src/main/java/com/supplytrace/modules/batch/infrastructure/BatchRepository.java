@@ -30,7 +30,7 @@ public interface BatchRepository extends JpaRepository<Batch, UUID> {
   @Query(
       value =
           "select b.* from batches b join supply_orders o on o.id=b.order_id where"
-              + " o.workspace_id=:workspace",
+              + " o.workspace_id=:workspace order by b.created_at desc, b.id desc",
       countQuery =
           "select count(*) from batches b join supply_orders o on o.id=b.order_id where"
               + " o.workspace_id=:workspace",
