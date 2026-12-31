@@ -55,6 +55,10 @@ public class TripStop {
     destinationSnapshot = s;
   }
 
+  public void reorder(int sequence) {
+    sequenceNumber = sequence;
+  }
+
   public void arrive(Instant now) {
     status = "ARRIVED";
     arrivedAt = now;

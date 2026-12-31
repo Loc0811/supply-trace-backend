@@ -25,7 +25,8 @@ public class TransportOperations {
   public boolean uncompletedStops(UUID trip) {
     return Boolean.TRUE.equals(
         jdbc.queryForObject(
-            "select exists(select 1 from trip_stops where trip_id=? and status<>'COMPLETED')",
+            "select exists(select 1 from trip_stops where trip_id=? and status not in"
+                + " ('COMPLETED','CANCELLED'))",
             Boolean.class,
             trip));
   }
@@ -47,7 +48,22 @@ public class TransportOperations {
   public Set<UUID> workspaceIds(UUID trip) {
     return new HashSet<>(
         jdbc.queryForList(
-            "select distinct workspace_id from trip_stops where trip_id=?", UUID.class, trip));
+            "select distinct workspace_id from trip_stops where trip_id=? and status<>'CANCELLED'",
+            UUID.class,
+            trip));
+  }
+
+  public Map<UUID, String> companyNames(Collection<UUID> ids) {
+    if (ids.isEmpty()) return Map.of();
+    var unique = new LinkedHashSet<>(ids);
+    String placeholders = String.join(",", Collections.nCopies(unique.size(), "?"));
+    Map<UUID, String> names = new HashMap<>();
+    jdbc.query(
+        "select id,name from companies where id in (" + placeholders + ")",
+        (org.springframework.jdbc.core.RowCallbackHandler)
+            row -> names.put(row.getObject("id", UUID.class), row.getString("name")),
+        unique.toArray());
+    return names;
   }
 
   public Set<UUID> orderIds(UUID trip) {

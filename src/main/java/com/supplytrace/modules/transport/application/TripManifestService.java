@@ -46,20 +46,21 @@ public class TripManifestService {
     cs.forEach(operations::lockCompany);
     cs.forEach(operations::requireActiveCompany);
     operations.bundle(in.pickupSupplierCompanyId(), "SUPPLY");
-    catalog.requireLocation(in.pickupLocationId(), in.pickupSupplierCompanyId());
-    if (in.selectionMethod().equals("BIDDING")
+    var location = catalog.requireLocation(in.pickupLocationId(), in.pickupSupplierCompanyId());
+    if ("BIDDING".equals(in.selectionMethod())
         && (in.bidDeadline() == null || !in.bidDeadline().isAfter(operations.now())))
       throw new BusinessRuleException("BIDDING creation requires a future bidDeadline.");
     var t =
-        trips.saveAndFlush(
-            new Trip(
-                organizer,
-                in.pickupSupplierCompanyId(),
-                in.pickupLocationId(),
-                in.selectionMethod(),
-                in.bidDeadline(),
-                actors.current().userId(),
-                operations.now()));
+        new Trip(
+            organizer,
+            in.pickupSupplierCompanyId(),
+            in.pickupLocationId(),
+            in.selectionMethod(),
+            in.bidDeadline(),
+            actors.current().userId(),
+            operations.now());
+    t.snapshot(snapshot(location));
+    trips.saveAndFlush(t);
     record(t, "TRIP_CREATED");
     return view(t, null);
   }
@@ -75,19 +76,93 @@ public class TripManifestService {
     var location = catalog.requireLocation(in.destinationLocationId(), owner);
     if (location.getWorkspaceId() != null && !location.getWorkspaceId().equals(in.workspaceId()))
       throw new BusinessRuleException("Destination location belongs to a different workspace.");
+    var activeStops =
+        stops.findByTripIdOrderBySequenceNumberAsc(id).stream()
+            .filter(s -> !s.getStatus().equals("CANCELLED"))
+            .toList();
+    if (in.sequenceNumber() != null
+        && activeStops.stream().anyMatch(s -> s.getSequenceNumber() == in.sequenceNumber()))
+      throw new ConflictException("Stop sequence number already exists in this trip.");
     int sequence =
         in.sequenceNumber() == null
-            ? stops.findByTripIdOrderBySequenceNumberAsc(id).stream()
-                    .mapToInt(TripStop::getSequenceNumber)
-                    .max()
-                    .orElse(0)
-                + 1
+            ? activeStops.stream().mapToInt(TripStop::getSequenceNumber).max().orElse(0) + 1
             : in.sequenceNumber();
-    var s =
-        stops.saveAndFlush(
-            new TripStop(id, sequence, in.workspaceId(), in.destinationLocationId()));
+    var s = new TripStop(id, sequence, in.workspaceId(), in.destinationLocationId());
+    s.snapshot(snapshot(location));
+    stops.saveAndFlush(s);
     record(t, "TRIP_STOP_ADDED");
     return stopView(s);
+  }
+
+  @Transactional
+  public View reorderStops(UUID id, StopOrder in) {
+    var t = locks.lockReferences(id);
+    authz.require(access.canManageTrip(id));
+    state(t, "DRAFT");
+    var activeStops = lockPendingStops(id);
+    var requested = new HashSet<>(in.stopIds());
+    if (requested.size() != in.stopIds().size())
+      throw new BusinessRuleException("Stop IDs must not contain duplicates.");
+    var byId = new HashMap<UUID, TripStop>();
+    activeStops.forEach(stop -> byId.put(stop.getId(), stop));
+    if (!requested.equals(byId.keySet()))
+      throw new ConflictException("Stop list changed; reload and reorder again.");
+    reorder(in.stopIds().stream().map(byId::get).toList());
+    record(t, "TRIP_STOPS_REORDERED");
+    return view(t, null);
+  }
+
+  @Transactional
+  public void removeStop(UUID id, UUID stopId) {
+    var t = locks.lockReferences(id);
+    authz.require(access.canManageTrip(id));
+    state(t, "DRAFT");
+    var s =
+        stops
+            .lock(stopId)
+            .filter(stop -> stop.getTripId().equals(id))
+            .orElseThrow(() -> new ResourceNotFoundException("Stop was not found in this trip."));
+    if (s.getStatus().equals("CANCELLED"))
+      throw new ConflictException("Stop is already cancelled.");
+    var remaining =
+        lockPendingStops(id).stream().filter(stop -> !stop.getId().equals(stopId)).toList();
+    var cc = cargo.findByStopIdAndReleasedAtIsNull(stopId);
+    for (UUID batch : cc.stream().map(TripCargo::getBatchId).sorted().toList()) batches.lock(batch);
+    Instant now = operations.now();
+    for (var c : cc) {
+      cargo.lock(c.getId()).orElseThrow();
+      c.release(now);
+      batches.release(c.getBatchId());
+    }
+    cargo.flush();
+    if (!cargo.existsByStopId(stopId)) stops.delete(s);
+    else s.cancel();
+    // Apply deletion/cancellation before reusing its sequence number.
+    stops.flush();
+    reorder(remaining);
+    record(t, "TRIP_STOP_REMOVED");
+  }
+
+  private List<TripStop> lockPendingStops(UUID id) {
+    var pending =
+        stops.findByTripIdOrderBySequenceNumberAsc(id).stream()
+            .filter(stop -> stop.getStatus().equals("PENDING"))
+            .toList();
+    for (var stop : pending) stops.lock(stop.getId()).orElseThrow();
+    return pending;
+  }
+
+  private void reorder(List<TripStop> ordered) {
+    if (ordered.isEmpty()) return;
+    long maxSequence = ordered.stream().mapToInt(TripStop::getSequenceNumber).max().orElse(0);
+    long offset = maxSequence + ordered.size() + 1L;
+    if (offset + ordered.size() > Integer.MAX_VALUE)
+      throw new BusinessRuleException("Stop sequence numbers are too large to reorder.");
+    for (int index = 0; index < ordered.size(); index++)
+      ordered.get(index).reorder((int) (offset + index + 1));
+    stops.flush();
+    for (int index = 0; index < ordered.size(); index++) ordered.get(index).reorder(index + 1);
+    stops.flush();
   }
 
   @Transactional
@@ -100,6 +175,8 @@ public class TripManifestService {
             .lock(in.stopId())
             .filter(s -> s.getTripId().equals(id))
             .orElseThrow(() -> new ResourceNotFoundException("Stop was not found in this trip."));
+    if (!stop.getStatus().equals("PENDING"))
+      throw new ConflictException("Cargo can only be added to a pending stop.");
     var b = batches.lock(in.batchId());
     if (!b.supplierCompanyId().equals(t.getPickupSupplierCompanyId())
         || !b.workspaceId().equals(stop.getWorkspaceId()))
@@ -132,7 +209,7 @@ public class TripManifestService {
                 in.transportWeightKg(),
                 operations.now()));
     record(t, "TRIP_CARGO_ADDED");
-    return cargoView(c);
+    return cargoView(c, batches.codes(List.of(c.getBatchId())).get(c.getBatchId()));
   }
 
   @Transactional
@@ -158,7 +235,10 @@ public class TripManifestService {
     var t = locks.lock(id);
     authz.require(access.canManageTrip(id));
     state(t, "DRAFT");
-    var ss = stops.findByTripIdOrderBySequenceNumberAsc(id);
+    var ss =
+        stops.findByTripIdOrderBySequenceNumberAsc(id).stream()
+            .filter(s -> s.getStatus().equals("PENDING"))
+            .toList();
     var cc = cargo.findByTripIdAndReleasedAtIsNull(id);
     if (ss.isEmpty()
         || cc.isEmpty()
@@ -220,9 +300,15 @@ public class TripManifestService {
   private View view(Trip t, UUID workspace) {
     var ss =
         stops.findByTripIdOrderBySequenceNumberAsc(t.getId()).stream()
+            .filter(s -> t.getStatus().equals("CANCELLED") || !s.getStatus().equals("CANCELLED"))
             .filter(s -> workspace == null || s.getWorkspaceId().equals(workspace))
             .toList();
     var ids = ss.stream().map(TripStop::getId).collect(java.util.stream.Collectors.toSet());
+    var cc =
+        cargo.findByTripIdAndReleasedAtIsNull(t.getId()).stream()
+            .filter(c -> ids.contains(c.getStopId()))
+            .toList();
+    var batchCodes = batches.codes(cc.stream().map(TripCargo::getBatchId).toList());
     return new View(
         t.getId(),
         t.getOrganizerCompanyId(),
@@ -236,10 +322,7 @@ public class TripManifestService {
         t.getStartedAt(),
         t.getCompletedAt(),
         ss.stream().map(this::stopView).toList(),
-        cargo.findByTripIdAndReleasedAtIsNull(t.getId()).stream()
-            .filter(c -> ids.contains(c.getStopId()))
-            .map(this::cargoView)
-            .toList());
+        cc.stream().map(c -> cargoView(c, batchCodes.get(c.getBatchId()))).toList());
   }
 
   private StopView stopView(TripStop s) {
@@ -253,9 +336,14 @@ public class TripManifestService {
         s.getCompletedAt());
   }
 
-  private CargoView cargoView(TripCargo c) {
+  private CargoView cargoView(TripCargo c, String batchCode) {
     return new CargoView(
-        c.getId(), c.getStopId(), c.getBatchId(), c.getTransportWeightKg(), c.getStatus());
+        c.getId(),
+        c.getStopId(),
+        c.getBatchId(),
+        c.getTransportWeightKg(),
+        c.getStatus(),
+        batchCode);
   }
 
   private void state(Trip t, String s) {

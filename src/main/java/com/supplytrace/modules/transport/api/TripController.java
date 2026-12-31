@@ -42,6 +42,19 @@ public class TripController {
     return trips.addStop(tripId, in);
   }
 
+  @PutMapping("/trips/{tripId}/stops/order")
+  @PreAuthorize("@tripAccess.canManageTrip(#tripId)")
+  public View reorderStops(@PathVariable UUID tripId, @Valid @RequestBody StopOrder in) {
+    return trips.reorderStops(tripId, in);
+  }
+
+  @DeleteMapping("/trips/{tripId}/stops/{stopId}")
+  @PreAuthorize("@tripAccess.canManageTrip(#tripId)")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void removeStop(@PathVariable UUID tripId, @PathVariable UUID stopId) {
+    trips.removeStop(tripId, stopId);
+  }
+
   @PostMapping("/trips/{tripId}/batches")
   @PreAuthorize("@tripAccess.canManageTrip(#tripId)")
   public CargoView cargo(@PathVariable UUID tripId, @Valid @RequestBody Cargo in) {

@@ -23,7 +23,9 @@ public class NotificationQueries {
   public Set<UUID> workspaces(UUID trip) {
     return new HashSet<>(
         jdbc.queryForList(
-            "select distinct workspace_id from trip_stops where trip_id=?", UUID.class, trip));
+            "select distinct workspace_id from trip_stops where trip_id=? and status<>'CANCELLED'",
+            UUID.class,
+            trip));
   }
 
   public Set<UUID> driver(UUID trip) {

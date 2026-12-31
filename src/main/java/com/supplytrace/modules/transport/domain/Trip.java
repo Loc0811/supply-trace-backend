@@ -76,7 +76,7 @@ public class Trip {
     pickupSupplierCompanyId = supplier;
     pickupLocationId = location;
     selectionMethod = method;
-    bidDeadline = method.equals("BIDDING") ? deadline : null;
+    bidDeadline = "BIDDING".equals(method) ? deadline : null;
     createdBy = actor;
     createdAt = now;
     status = "DRAFT";
@@ -85,8 +85,12 @@ public class Trip {
   }
 
   public void manifest(String snapshot) {
-    pickupSnapshot = snapshot;
+    snapshot(snapshot);
     status = "MANIFEST_LOCKED";
+  }
+
+  public void snapshot(String snapshot) {
+    pickupSnapshot = snapshot;
   }
 
   public void direct() {
@@ -106,6 +110,14 @@ public class Trip {
   public void close(Instant now) {
     status = "BIDDING_CLOSED";
     biddingClosedAt = now;
+  }
+
+  public void internal(UUID company) {
+    selectionMethod = "INTERNAL";
+    bidDeadline = null;
+    biddingClosedAt = null;
+    carrierCompanyId = company;
+    status = "CARRIER_ASSIGNED";
   }
 
   public void carrier(UUID company) {

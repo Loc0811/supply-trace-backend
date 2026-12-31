@@ -49,6 +49,20 @@ public class BatchTransportService {
         (String) r.get("shipping_responsibility"));
   }
 
+  @Transactional(readOnly = true)
+  public Map<UUID, String> codes(Collection<UUID> ids) {
+    if (ids.isEmpty()) return Map.of();
+    var unique = new LinkedHashSet<>(ids);
+    String placeholders = String.join(",", Collections.nCopies(unique.size(), "?"));
+    Map<UUID, String> codes = new HashMap<>();
+    jdbc.query(
+        "select id,code from batches where id in (" + placeholders + ")",
+        (org.springframework.jdbc.core.RowCallbackHandler)
+            row -> codes.put(row.getObject("id", UUID.class), row.getString("code")),
+        unique.toArray());
+    return codes;
+  }
+
   @Transactional(propagation = Propagation.MANDATORY)
   public Ref lock(UUID id) {
     var b =
