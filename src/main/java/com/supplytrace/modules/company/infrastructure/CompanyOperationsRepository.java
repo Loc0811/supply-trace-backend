@@ -1,17 +1,114 @@
 package com.supplytrace.modules.company.infrastructure;
 
+import com.supplytrace.modules.company.api.CompanyDtos.DiscoveryItem;
+import com.supplytrace.modules.company.api.CompanyDtos.MyJoinRequest;
+import com.supplytrace.shared.exception.BusinessRuleException;
 import com.supplytrace.shared.exception.ResourceNotFoundException;
 import com.supplytrace.shared.web.PageResponse;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 @RequiredArgsConstructor
 public class CompanyOperationsRepository {
   private final JdbcTemplate jdbc;
+  private final NamedParameterJdbcTemplate named;
+
+  public PageResponse<DiscoveryItem> discover(UUID userId, String q, Pageable page) {
+    String search = q == null ? "" : q.trim();
+    if (search.length() > 254) throw new BusinessRuleException("Search query is too long.");
+    Map<String, Object> args = new HashMap<>();
+    args.put("user", userId);
+    String from = " from companies c";
+    String where = " where c.status='ACTIVE'";
+    if (!search.isEmpty()) {
+      args.put(
+          "pattern", "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+      args.put("query", search.toLowerCase(Locale.ROOT));
+      where +=
+          " and (c.name ilike :pattern escape '!' or coalesce(c.tax_code,'') ilike :pattern"
+              + " escape '!' or c.id::text=:query)";
+    }
+    long total = named.queryForObject("select count(*)" + from + where, args, Long.class);
+    args.put("limit", page.getPageSize());
+    args.put("offset", page.getOffset());
+    var content =
+        named.query(
+            """
+            select c.id,c.name,c.tax_code,c.created_at,
+              (select count(*) from company_memberships m where m.company_id=c.id
+                and m.status='ACTIVE' and m.left_at is null) as member_count,
+              array(select b.code from company_bundles cb
+                join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+                where cb.company_id=c.id and cb.disabled_at is null order by b.code) as bundles,
+              coalesce(
+                (select m.status from company_memberships m where m.company_id=c.id
+                  and m.user_id=:user and m.left_at is null and m.status in ('ACTIVE','SUSPENDED')),
+                case when exists(select 1 from company_join_requests r where r.company_id=c.id
+                  and r.user_id=:user and r.status='PENDING') then 'PENDING' else 'NONE' end
+              ) as relation_status
+            """
+                + from
+                + where
+                + " order by c.created_at desc,c.id asc limit :limit offset :offset",
+            args,
+            (r, n) -> {
+              var array = r.getArray("bundles");
+              List<String> bundles = List.of((String[]) array.getArray());
+              array.free();
+              return new DiscoveryItem(
+                  r.getObject("id", UUID.class),
+                  r.getString("name"),
+                  r.getString("tax_code"),
+                  r.getTimestamp("created_at").toInstant(),
+                  r.getLong("member_count"),
+                  bundles,
+                  r.getString("relation_status"));
+            });
+    return new PageResponse<>(
+        content,
+        page.getPageNumber(),
+        page.getPageSize(),
+        total,
+        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+  }
+
+  public PageResponse<MyJoinRequest> myJoinRequests(UUID userId, Pageable page) {
+    String from =
+        " from company_join_requests r join companies c on c.id=r.company_id where r.user_id=?";
+    long total = jdbc.queryForObject("select count(*)" + from, Long.class, userId);
+    var content =
+        jdbc.query(
+            "select r.id,r.company_id,c.name as company_name,c.tax_code,r.message,r.status,"
+                + "r.created_at,r.reviewed_at"
+                + from
+                + " order by r.created_at desc,r.id asc limit ? offset ?",
+            (r, n) -> {
+              var reviewedAt = r.getTimestamp("reviewed_at");
+              return new MyJoinRequest(
+                  r.getObject("id", UUID.class),
+                  r.getObject("company_id", UUID.class),
+                  r.getString("company_name"),
+                  r.getString("tax_code"),
+                  r.getString("message"),
+                  r.getString("status"),
+                  r.getTimestamp("created_at").toInstant(),
+                  reviewedAt == null ? null : reviewedAt.toInstant());
+            },
+            userId,
+            page.getPageSize(),
+            page.getOffset());
+    return new PageResponse<>(
+        content,
+        page.getPageNumber(),
+        page.getPageSize(),
+        total,
+        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+  }
 
   public boolean attached(UUID user) {
     return exists(
@@ -231,8 +328,9 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
         "select"
             + " r.id,r.user_id,r.message,r.status,r.created_at,r.reviewed_by,r.reviewed_at,u.full_name"
             + " from company_join_requests r join users u on u.id=r.user_id where r.company_id=?"
+            + " and r.status='PENDING'"
             + " order by r.created_at,r.id",
-        "select count(*) from company_join_requests where company_id=?",
+        "select count(*) from company_join_requests r where r.company_id=? and r.status='PENDING'",
         company,
         page);
   }

@@ -24,6 +24,19 @@ public class CompanyController {
   private final IdempotencyService idempotency;
   private final CurrentActorProvider actors;
 
+  @GetMapping("/discover")
+  @PreAuthorize("isAuthenticated()")
+  public PageResponse<DiscoveryItem> discover(
+      @RequestParam(required = false) String q, Pageable page) {
+    return companies.discover(actors.current().userId(), q, page);
+  }
+
+  @GetMapping("/my-join-requests")
+  @PreAuthorize("isAuthenticated()")
+  public PageResponse<MyJoinRequest> myJoinRequests(Pageable page) {
+    return companies.myJoinRequests(actors.current().userId(), page);
+  }
+
   @PostMapping
   @PreAuthorize("isAuthenticated()")
   @Idempotent("CREATE_COMPANY")
