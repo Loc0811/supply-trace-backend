@@ -68,21 +68,24 @@ from batches b join supply_orders o on o.id=b.order_id join workspaces w on w.id
   public List<Map<String, Object>> certificates(UUID batch) {
     return jdbc.queryForList(
         "select c.id"
-            + " certificate_id,c.company_id,c.status,r.name,r.number,r.issuer,r.scope_description,r.valid_from,r.valid_until"
+            + " certificate_id,c.company_id,c.scope,c.status,r.name,r.number,r.issuer,r.scope_description,r.valid_from,r.valid_until"
             + " from batch_certificates bc join certificate_revisions r on"
             + " r.id=bc.certificate_revision_id join certificates c on c.id=r.certificate_id where"
             + " bc.batch_id=? order by r.name,c.id",
         batch);
   }
 
-  public List<Map<String, Object>> companyCertificates(Collection<UUID> companies) {
-    return named.queryForList(
+  public List<Map<String, Object>> companyCertificates(UUID companyId, String scope) {
+    return jdbc.queryForList(
         "select c.id"
-            + " certificate_id,c.company_id,c.status,r.name,r.number,r.issuer,r.scope_description,r.valid_from,r.valid_until"
+            + " certificate_id,c.company_id,c.scope,c.status,r.name,r.number,r.issuer,r.scope_description,r.valid_from,r.valid_until"
             + " from certificates c join certificate_revisions r on r.certificate_id=c.id where"
-            + " c.company_id in (:ids) and r.is_published=true and r.review_status='APPROVED' and"
-            + " c.status='ACTIVE' order by c.company_id,r.name",
-        Map.of("ids", companies));
+            + " c.company_id=? and c.scope=? and r.is_published=true and r.review_status='APPROVED'"
+            + " and c.status='ACTIVE' and r.valid_from <= (clock_timestamp() at time zone"
+            + " 'Asia/Ho_Chi_Minh')::date and (r.valid_until is null or r.valid_until >="
+            + " (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date) order by r.name,c.id",
+        companyId,
+        scope);
   }
 
   public List<Map<String, Object>> milestones(Map<String, Object> c) {
@@ -94,6 +97,35 @@ select e.event_type,e.area_name_snapshot,e.occurred_at from trip_events e where 
         c.get("loaded_at"),
         c.get("received_at"),
         c.get("stop_id"));
+  }
+
+  public Optional<UUID> batchCertificateFileId(UUID batchId, UUID certificateId, UUID companyId) {
+    return jdbc
+        .queryForList(
+            "select r.file_id from batch_certificates bc"
+                + " join certificate_revisions r on r.id=bc.certificate_revision_id"
+                + " join certificates c on c.id=r.certificate_id"
+                + " where bc.batch_id=? and c.id=? and c.company_id=? limit 1",
+            UUID.class,
+            batchId,
+            certificateId,
+            companyId)
+        .stream()
+        .findFirst();
+  }
+
+  public Optional<UUID> approvedCertificateFileId(UUID certificateId, UUID companyId) {
+    return jdbc
+        .queryForList(
+            "select r.file_id from certificate_revisions r join certificates c on"
+                + " c.id=r.certificate_id where c.id=? and c.company_id=? and"
+                + " r.review_status='APPROVED' order by r.is_published desc,r.revision_number desc"
+                + " limit 1",
+            UUID.class,
+            certificateId,
+            companyId)
+        .stream()
+        .findFirst();
   }
 
   public record Gate(UUID id, UUID batchId, int revision, Instant publishedAt) {}

@@ -17,6 +17,9 @@ public class Certificate {
   @Column(name = "company_id")
   private UUID companyId;
 
+  @Column(name = "scope", nullable = false, updatable = false)
+  private String scope;
+
   @Column(name = "status")
   private String status;
 
@@ -32,9 +35,10 @@ public class Certificate {
   @Column(name = "revocation_reason")
   private String revocationReason;
 
-  public Certificate(UUID company, UUID actor) {
+  public Certificate(UUID company, UUID actor, String scope) {
     id = UUID.randomUUID();
     companyId = company;
+    this.scope = scope;
     status = "ACTIVE";
     createdBy = actor;
     createdAt = Instant.now();

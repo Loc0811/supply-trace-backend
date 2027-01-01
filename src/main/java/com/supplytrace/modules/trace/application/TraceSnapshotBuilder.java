@@ -57,16 +57,24 @@ public class TraceSnapshotBuilder {
                             json.readTree(r.get("field_schema").toString()),
                             json.readTree(r.get("data").toString()))))
             .toList();
-    var companies = new HashSet<UUID>();
-    for (var key : List.of("supplier_company_id", "carrier_company_id", "distributor_company_id"))
-      if (c.get(key) != null) companies.add((UUID) c.get(key));
-    companies.remove((UUID) c.get("supplier_company_id"));
     var batchCertificates =
         queries.certificates((UUID) c.get("id")).stream().map(this::certificate).toList();
     var batchCertificateIds =
         batchCertificates.stream()
             .map(Certificate::certificateId)
             .collect(java.util.stream.Collectors.toSet());
+    var companyRows = new ArrayList<Map<String, Object>>();
+    if (c.get("carrier_company_id") != null)
+      companyRows.addAll(
+          queries.companyCertificates((UUID) c.get("carrier_company_id"), "TRANSPORT"));
+    if (c.get("distributor_company_id") != null)
+      companyRows.addAll(
+          queries.companyCertificates((UUID) c.get("distributor_company_id"), "DISTRIBUTION"));
+    var companyCertificates =
+        companyRows.stream()
+            .map(this::certificate)
+            .filter(cert -> batchCertificateIds.add(cert.certificateId()))
+            .toList();
     return new History(
         1,
         (String) c.get("code"),
@@ -85,13 +93,7 @@ public class TraceSnapshotBuilder {
         production,
         journals,
         batchCertificates,
-        (companies.isEmpty()
-                ? List.<Map<String, Object>>of()
-                : queries.companyCertificates(companies))
-            .stream()
-                .map(this::certificate)
-                .filter(cert -> !batchCertificateIds.contains(cert.certificateId()))
-                .toList(),
+        companyCertificates,
         queries.milestones(c).stream()
             .map(
                 r ->
@@ -129,6 +131,7 @@ public class TraceSnapshotBuilder {
     return new Certificate(
         (UUID) r.get("certificate_id"),
         (UUID) r.get("company_id"),
+        (String) r.get("scope"),
         (String) r.get("name"),
         (String) r.get("number"),
         (String) r.get("issuer"),

@@ -8,6 +8,7 @@ public final class CertificateDtos {
   private CertificateDtos() {}
 
   public record Input(
+      @Pattern(regexp = "SUPPLY|TRANSPORT|DISTRIBUTION") String scope,
       @Size(max = 150) String number,
       @NotBlank @Size(max = 250) String name,
       @NotBlank @Size(max = 250) String issuer,
@@ -40,6 +41,7 @@ public final class CertificateDtos {
 
   public record CertificateView(
       UUID id,
+      String scope,
       String status,
       RevisionView latestRevision,
       RevisionView publishedRevision,

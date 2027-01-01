@@ -22,6 +22,7 @@ public final class TraceDtos {
   public record Certificate(
       UUID certificateId,
       UUID companyId,
+      String scope,
       String name,
       String number,
       String issuer,

@@ -3,6 +3,7 @@ package com.supplytrace.modules.certification.application;
 import com.supplytrace.modules.certification.api.CertificateDtos.*;
 import com.supplytrace.modules.certification.domain.*;
 import com.supplytrace.modules.certification.infrastructure.*;
+import com.supplytrace.modules.company.application.CompanyService;
 import com.supplytrace.modules.identity.application.CurrentActorProvider;
 import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.shared.audit.AuditLogService;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CertificateService {
   private final CertificateRepository certificates;
   private final CertificateRevisionRepository revisions;
+  private final CompanyService companies;
   private final StorageService storage;
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
@@ -28,8 +30,10 @@ public class CertificateService {
 
   @Transactional
   public CertificateView create(UUID company, Input in) {
+    if (in.scope() == null) throw new BusinessRuleException("Certificate scope is required.");
+    companies.lockActiveCompanyWithBundle(company, in.scope());
     validate(company, in);
-    var cert = certificates.saveAndFlush(new Certificate(company, actor()));
+    var cert = certificates.saveAndFlush(new Certificate(company, actor(), in.scope()));
     saveRevision(cert, 1, in);
     record(company, cert.getId(), "CERTIFICATE_CREATED");
     return view(cert);
@@ -140,6 +144,7 @@ public class CertificateService {
             && (p.getValidUntil() == null || !p.getValidUntil().isBefore(today));
     return new CertificateView(
         c.getId(),
+        c.getScope(),
         c.getStatus(),
         revisions
             .findFirstByCertificateIdOrderByRevisionNumberDesc(c.getId())

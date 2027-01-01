@@ -160,6 +160,23 @@ public class StorageService {
   }
 
   @Transactional(readOnly = true)
+  public PdfContent readVerifiedPdf(UUID fileId, UUID ownerCompanyId) {
+    var ref = requireAvailableFile(fileId, ownerCompanyId, "application/pdf");
+    if (ref.sizeBytes() > 10 * 1024 * 1024L)
+      throw new BusinessRuleException("File is unavailable or too large.");
+    try (var stream =
+        s3.getObject(b -> b.bucket(bucket).key(ref.objectKey()).ifMatch(ref.checksum()))) {
+      byte[] data = stream.readNBytes((int) ref.sizeBytes() + 1);
+      if (data.length != ref.sizeBytes())
+        throw new BusinessRuleException("Stored object size changed.");
+      String stem = ref.originalName().replaceFirst("(?i)(?:\\.pdf)+$", "");
+      return new PdfContent((stem.isBlank() ? "document" : stem) + ".pdf", data);
+    } catch (java.io.IOException | S3Exception ex) {
+      throw new BusinessRuleException("Stored object could not be read.");
+    }
+  }
+
+  @Transactional(readOnly = true)
   public byte[] readBytes(UUID id) {
     var f = files.findById(id).orElseThrow(this::missing);
     if (!"AVAILABLE".equals(f.getStatus()) || f.getSizeBytes() > 10 * 1024 * 1024)
@@ -209,6 +226,8 @@ public class StorageService {
   private ResourceNotFoundException missing() {
     return new ResourceNotFoundException("File was not found in this company.");
   }
+
+  public record PdfContent(String filename, byte[] bytes) {}
 
   public record FileRef(
       UUID id,

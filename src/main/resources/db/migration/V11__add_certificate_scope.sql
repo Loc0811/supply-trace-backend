@@ -1,0 +1,3 @@
+ALTER TABLE certificates
+    ADD COLUMN scope varchar(20) NOT NULL DEFAULT 'SUPPLY'
+    CHECK (scope IN ('SUPPLY', 'TRANSPORT', 'DISTRIBUTION'));

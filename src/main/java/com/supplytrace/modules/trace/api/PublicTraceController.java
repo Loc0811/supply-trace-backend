@@ -3,6 +3,8 @@ package com.supplytrace.modules.trace.api;
 import com.supplytrace.modules.trace.api.TraceDtos.PublicView;
 import com.supplytrace.modules.trace.application.*;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
@@ -18,6 +20,25 @@ public class PublicTraceController {
   @GetMapping("/{token}")
   public ResponseEntity<PublicView> get(@PathVariable String token) {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(traces.read(token));
+  }
+
+  @GetMapping(
+      value = "/{token}/certificates/{certificateId}/pdf",
+      produces = MediaType.APPLICATION_PDF_VALUE)
+  public ResponseEntity<byte[]> certificatePdf(
+      @PathVariable String token, @PathVariable UUID certificateId) {
+    var pdf = traces.certificatePdf(token, certificateId);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .contentType(MediaType.APPLICATION_PDF)
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            ContentDisposition.inline()
+                .filename(pdf.filename(), StandardCharsets.UTF_8)
+                .build()
+                .toString())
+        .header("X-Content-Type-Options", "nosniff")
+        .body(pdf.bytes());
   }
 
   @GetMapping(value = "/{token}/qr", produces = MediaType.IMAGE_PNG_VALUE)

@@ -1,5 +1,6 @@
 package com.supplytrace.modules.trace.application;
 
+import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.modules.trace.api.TraceDtos.*;
 import com.supplytrace.modules.trace.infrastructure.*;
 import com.supplytrace.shared.exception.*;
@@ -17,6 +18,7 @@ public class PublicTraceReadService {
   private final TraceQueries queries;
   private final TracePublicCache cache;
   private final ObjectMapper json;
+  private final StorageService storage;
   private final Semaphore permits = new Semaphore(16);
   private final Object[] stripes = new Object[64];
 
@@ -79,6 +81,51 @@ public class PublicTraceReadService {
     }
   }
 
+  public StorageService.PdfContent certificatePdf(String token, UUID certificateId) {
+    var view = read(token);
+    var batchCertificate =
+        view.history().certificates().stream()
+            .filter(c -> c.certificateId().equals(certificateId))
+            .findFirst();
+    var match =
+        batchCertificate
+            .or(
+                () ->
+                    view.history().companyCertificates().stream()
+                        .filter(c -> c.certificateId().equals(certificateId))
+                        .findFirst())
+            .orElseThrow(
+                () ->
+                    new ResourceNotFoundException(
+                        "Certificate was not found in this public trace."));
+    // read() has released its permit before the PDF download acquires another one.
+    boolean acquired = false;
+    try {
+      acquired = permits.tryAcquire(200, TimeUnit.MILLISECONDS);
+      if (!acquired)
+        throw new DomainException(
+            HttpStatus.SERVICE_UNAVAILABLE, "Trace service is busy; retry shortly.");
+      var gate = queries.gate(token).orElseThrow(this::missing);
+      var fileId =
+          batchCertificate.isPresent()
+              ? queries
+                  .batchCertificateFileId(gate.batchId(), certificateId, match.companyId())
+                  .or(() -> queries.approvedCertificateFileId(certificateId, match.companyId()))
+              : queries.approvedCertificateFileId(certificateId, match.companyId());
+      return storage.readVerifiedPdf(
+          fileId.orElseThrow(
+              () ->
+                  new ResourceNotFoundException(
+                      "Certificate PDF was not found in this public trace.")),
+          match.companyId());
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Trace service is busy.");
+    } finally {
+      if (acquired) permits.release();
+    }
+  }
+
   public void requirePublished(String token) {
     if (token == null || !token.matches("[A-Za-z0-9_-]{32,100}")) throw missing();
     if (cache.contains(token)) return;
@@ -113,6 +160,7 @@ public class PublicTraceReadService {
                 new Certificate(
                     c.certificateId(),
                     c.companyId(),
+                    c.scope(),
                     c.name(),
                     c.number(),
                     c.issuer(),

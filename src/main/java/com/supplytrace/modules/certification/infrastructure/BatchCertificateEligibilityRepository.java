@@ -17,8 +17,8 @@ public class BatchCertificateEligibilityRepository {
     var parent =
         jdbc.queryForList(
             "select c.id from certificates c where c.id=(select certificate_id from"
-                + " certificate_revisions where id=?) and c.company_id=? and c.status='ACTIVE' for"
-                + " share",
+                + " certificate_revisions where id=?) and c.company_id=? and c.scope='SUPPLY' and"
+                + " c.status='ACTIVE' for share",
             revision,
             company);
     if (parent.isEmpty())
