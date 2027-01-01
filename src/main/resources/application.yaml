@@ -71,6 +71,18 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 app:
+  rate-limit:
+    enabled: ${APP_RATE_LIMIT_ENABLED:true}
+    fallback-capacity: ${APP_RATE_LIMIT_FALLBACK_CAPACITY:20000}
+    auth:
+      limit: ${APP_RATE_LIMIT_AUTH_LIMIT:60}
+      window: ${APP_RATE_LIMIT_AUTH_WINDOW:PT15M}
+    public-trace:
+      limit: ${APP_RATE_LIMIT_PUBLIC_TRACE_LIMIT:120}
+      window: ${APP_RATE_LIMIT_PUBLIC_TRACE_WINDOW:PT1M}
+    gps:
+      limit: ${APP_RATE_LIMIT_GPS_LIMIT:120}
+      window: ${APP_RATE_LIMIT_GPS_WINDOW:PT1M}
   ai:
     anthropic:
       api-key: ${ANTHROPIC_API_KEY:}
@@ -86,6 +98,7 @@ app:
     refresh-ttl: ${APP_JWT_REFRESH_TTL:PT168H}
     bootstrap-admin-email: ${APP_BOOTSTRAP_ADMIN_EMAIL:}
     bootstrap-admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
+    dev-log-account-tokens: ${APP_AUTH_DEV_LOG_ACCOUNT_TOKENS:false}
   kafka:
     health-enabled: true
   storage:

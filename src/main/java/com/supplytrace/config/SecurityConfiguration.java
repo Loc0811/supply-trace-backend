@@ -2,6 +2,7 @@ package com.supplytrace.config;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import com.supplytrace.modules.identity.infrastructure.SessionValidationFilter;
+import com.supplytrace.shared.ratelimit.RateLimitFilter;
 import com.supplytrace.shared.web.SecurityProblemWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -24,7 +25,7 @@ import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
 @EnableMethodSecurity
-@EnableConfigurationProperties(AuthProperties.class)
+@EnableConfigurationProperties({AuthProperties.class, RateLimitProperties.class})
 public class SecurityConfiguration {
   @Bean
   PasswordEncoder passwordEncoder() {
@@ -58,8 +59,18 @@ public class SecurityConfiguration {
   }
 
   @Bean
+  FilterRegistrationBean<RateLimitFilter> disableServletRateLimitFilter(RateLimitFilter filter) {
+    var registration = new FilterRegistrationBean<>(filter);
+    registration.setEnabled(false);
+    return registration;
+  }
+
+  @Bean
   SecurityFilterChain securityFilterChain(
-      HttpSecurity http, SessionValidationFilter sessionFilter, SecurityProblemWriter errors)
+      HttpSecurity http,
+      SessionValidationFilter sessionFilter,
+      RateLimitFilter rateLimitFilter,
+      SecurityProblemWriter errors)
       throws Exception {
     var unauthorized =
         (org.springframework.security.web.AuthenticationEntryPoint)
@@ -87,7 +98,10 @@ public class SecurityConfiguration {
                         HttpMethod.POST,
                         "/api/v1/auth/register",
                         "/api/v1/auth/login",
-                        "/api/v1/auth/refresh")
+                        "/api/v1/auth/refresh",
+                        "/api/v1/auth/verify-email/confirm",
+                        "/api/v1/auth/password-reset/request",
+                        "/api/v1/auth/password-reset/confirm")
                     .permitAll()
                     .requestMatchers("/ws", "/ws/**")
                     .permitAll()
@@ -102,6 +116,7 @@ public class SecurityConfiguration {
                     .authenticationEntryPoint(unauthorized)
                     .accessDeniedHandler(forbidden))
         .addFilterAfter(sessionFilter, BearerTokenAuthenticationFilter.class)
+        .addFilterAfter(rateLimitFilter, SessionValidationFilter.class)
         .exceptionHandling(
             e -> e.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
         .build();
