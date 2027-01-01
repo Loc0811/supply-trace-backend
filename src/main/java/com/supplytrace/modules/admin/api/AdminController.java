@@ -74,10 +74,11 @@ public class AdminController {
       @RequestParam(required = false) UUID entityId,
       @RequestParam(required = false) Instant from,
       @RequestParam(required = false) Instant to,
+      @RequestParam(required = false) String q,
       Pageable page) {
     return admin.audits(
         new AuditFilter(
-            companyId, workspaceId, actorUserId, action, entityType, entityId, from, to),
+            companyId, workspaceId, actorUserId, action, entityType, entityId, from, to, q),
         page);
   }
 }

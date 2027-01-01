@@ -36,7 +36,20 @@ public final class AdminDtos {
       String entityType,
       UUID entityId,
       Instant from,
-      Instant to) {}
+      Instant to,
+      String q) {
+    public AuditFilter(
+        UUID companyId,
+        UUID workspaceId,
+        UUID actorUserId,
+        String action,
+        String entityType,
+        UUID entityId,
+        Instant from,
+        Instant to) {
+      this(companyId, workspaceId, actorUserId, action, entityType, entityId, from, to, null);
+    }
+  }
 
   public record AuditView(
       UUID id,
@@ -48,5 +61,45 @@ public final class AdminDtos {
       UUID entityId,
       JsonNode details,
       String correlationId,
-      Instant occurredAt) {}
+      Instant occurredAt,
+      String actorName,
+      String actorEmail,
+      String companyName,
+      String workspaceName,
+      String entityLabel,
+      Map<String, String> detailLabels) {
+    public AuditView(
+        UUID id,
+        UUID actorUserId,
+        UUID companyId,
+        UUID workspaceId,
+        String action,
+        String entityType,
+        UUID entityId,
+        JsonNode details,
+        String correlationId,
+        Instant occurredAt) {
+      this(
+          id,
+          actorUserId,
+          companyId,
+          workspaceId,
+          action,
+          entityType,
+          entityId,
+          details,
+          correlationId,
+          occurredAt,
+          null,
+          null,
+          null,
+          null,
+          null,
+          Map.of());
+    }
+
+    public AuditView {
+      detailLabels = detailLabels == null ? Map.of() : Map.copyOf(detailLabels);
+    }
+  }
 }

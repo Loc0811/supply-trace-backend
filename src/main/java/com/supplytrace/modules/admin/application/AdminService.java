@@ -40,6 +40,11 @@ public class AdminService {
     return queries.audits(filter, page);
   }
 
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<AuditView> companyAudits(AuditFilter filter, Pageable page) {
+    return queries.companyAudits(filter, page);
+  }
+
   @Transactional
   public void companyStatus(UUID company, boolean active) {
     var rows = jdbc.queryForList("select status from companies where id=? for update", company);

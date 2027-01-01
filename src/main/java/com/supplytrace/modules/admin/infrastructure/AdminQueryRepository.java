@@ -20,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 public class AdminQueryRepository {
   private final NamedParameterJdbcTemplate jdbc;
   private final ObjectMapper json;
+  private final AuditLogEnricher auditEnricher;
 
   private static Instant instant(ResultSet r, String field) throws SQLException {
     var t = r.getTimestamp(field);
@@ -118,6 +119,15 @@ array(select r.code from user_system_roles ur join system_roles r on r.id=ur.rol
   }
 
   public PageResponse<AuditView> audits(AuditFilter f, Pageable page) {
+    return audits(f, page, true);
+  }
+
+  public PageResponse<AuditView> companyAudits(AuditFilter f, Pageable page) {
+    if (f.companyId() == null) throw new BadRequestException("Company scope is required.");
+    return audits(f, page, false);
+  }
+
+  private PageResponse<AuditView> audits(AuditFilter f, Pageable page, boolean searchCompanyId) {
     Pageables.range(f.from(), f.to());
     Map<String, Object> args = new HashMap<>();
     StringBuilder where = new StringBuilder(" where true");
@@ -127,6 +137,21 @@ array(select r.code from user_system_roles ur join system_roles r on r.id=ur.rol
     add(where, args, "action", "action", Pageables.normalizeSearch(f.action()));
     add(where, args, "entity_type", "entityType", Pageables.normalizeSearch(f.entityType()));
     add(where, args, "entity_id", "entity", f.entityId());
+    String q = Pageables.normalizeSearch(f.q());
+    if (Pageables.isUuid(q)) {
+      args.put("qUuid", UUID.fromString(q));
+      where.append(" and (x.actor_user_id=:qUuid or x.entity_id=:qUuid or x.workspace_id=:qUuid");
+      if (searchCompanyId) where.append(" or x.company_id=:qUuid");
+      where.append(")");
+    } else if (q != null) {
+      args.put("qPattern", "%" + Pageables.escapeLike(q) + "%");
+      where.append(
+          """
+           and (exists(select 1 from users u where u.id=x.actor_user_id
+             and (u.full_name ilike :qPattern escape '!' or u.email ilike :qPattern escape '!'))
+             or x.action ilike :qPattern escape '!' or x.entity_type ilike :qPattern escape '!')
+          """);
+    }
     if (f.from() != null) {
       where.append(" and x.occurred_at>=:from");
       args.put("from", Timestamp.from(f.from()));
@@ -135,25 +160,34 @@ array(select r.code from user_system_roles ur join system_roles r on r.id=ur.rol
       where.append(" and x.occurred_at<=:to");
       args.put("to", Timestamp.from(f.to()));
     }
-    return page(
-        "select x.* from audit_logs x",
-        "select count(*) from audit_logs x",
-        where.toString(),
-        args,
-        page,
-        "x.occurred_at desc,x.id desc",
-        (r, n) ->
-            new AuditView(
-                r.getObject("id", UUID.class),
-                r.getObject("actor_user_id", UUID.class),
-                r.getObject("company_id", UUID.class),
-                r.getObject("workspace_id", UUID.class),
-                r.getString("action"),
-                r.getString("entity_type"),
-                r.getObject("entity_id", UUID.class),
-                json.readTree(r.getString("details")),
-                r.getString("correlation_id"),
-                instant(r, "occurred_at")));
+    var result =
+        page(
+            "select x.* from audit_logs x",
+            "select count(*) from audit_logs x",
+            where.toString(),
+            args,
+            page,
+            "x.occurred_at desc,x.id desc",
+            (r, n) ->
+                new AuditView(
+                    r.getObject("id", UUID.class),
+                    r.getObject("actor_user_id", UUID.class),
+                    r.getObject("company_id", UUID.class),
+                    r.getObject("workspace_id", UUID.class),
+                    r.getString("action"),
+                    r.getString("entity_type"),
+                    r.getObject("entity_id", UUID.class),
+                    json.readTree(r.getString("details")),
+                    r.getString("correlation_id"),
+                    instant(r, "occurred_at")));
+    if (result.content().isEmpty()) return result;
+    return new PageResponse<>(
+        auditEnricher.enrich(result.content()),
+        result.page(),
+        result.size(),
+        result.totalElements(),
+        result.totalPages(),
+        result.totalCapped());
   }
 
   private void add(
