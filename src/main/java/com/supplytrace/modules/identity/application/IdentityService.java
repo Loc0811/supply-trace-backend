@@ -7,7 +7,6 @@ import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -49,6 +48,11 @@ public class IdentityService {
   }
 
   public static UserView view(User user) {
-    return new UserView(user.getId(), user.getEmail(), user.getFullName(), user.getStatus().name());
+    return new UserView(
+        user.getId(),
+        user.getEmail(),
+        user.getFullName(),
+        user.getStatus().name(),
+        user.getEmailVerifiedAt());
   }
 }

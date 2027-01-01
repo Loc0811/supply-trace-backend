@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -16,6 +17,32 @@ public class AuthController {
   private final com.supplytrace.modules.access.application.ActorProfileService profiles;
   private final IdentityService identity;
   private final com.supplytrace.modules.identity.application.AuthService auth;
+  private final com.supplytrace.modules.identity.application.AccountTokenService accountTokens;
+
+  @PostMapping("/verify-email/request")
+  @PreAuthorize("isAuthenticated()")
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  public void requestVerification() {
+    accountTokens.requestVerification();
+  }
+
+  @PostMapping("/verify-email/confirm")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void confirmVerification(@Valid @RequestBody AccountToken input) {
+    accountTokens.confirmVerification(input.token());
+  }
+
+  @PostMapping("/password-reset/request")
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  public void requestReset(@Valid @RequestBody PasswordResetRequest input) {
+    accountTokens.requestReset(input.email());
+  }
+
+  @PostMapping("/password-reset/confirm")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void confirmReset(@Valid @RequestBody PasswordResetConfirm input) {
+    accountTokens.confirmReset(input.token(), input.newPassword());
+  }
 
   @io.swagger.v3.oas.annotations.security.SecurityRequirements
   @PostMapping("/register")

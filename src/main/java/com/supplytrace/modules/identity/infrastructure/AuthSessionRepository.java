@@ -39,4 +39,12 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
               + " user_id=:user and revoked_at is null",
       nativeQuery = true)
   int revokeAll(@Param("user") UUID user);
+
+  @Modifying
+  @Query(
+      value =
+          "update auth_sessions set revoked_at=current_timestamp,revocation_reason=:reason where"
+              + " user_id=:user and revoked_at is null",
+      nativeQuery = true)
+  int revokeAllWithReason(@Param("user") UUID user, @Param("reason") String reason);
 }
