@@ -99,8 +99,11 @@ public class SecurityConfiguration {
                         "/api/v1/auth/register",
                         "/api/v1/auth/login",
                         "/api/v1/auth/refresh",
+                        "/api/v1/auth/verify-email/request",
+                        "/api/v1/auth/verify-email/preview",
                         "/api/v1/auth/verify-email/confirm",
                         "/api/v1/auth/password-reset/request",
+                        "/api/v1/auth/password-reset/preview",
                         "/api/v1/auth/password-reset/confirm")
                     .permitAll()
                     .requestMatchers("/ws", "/ws/**")

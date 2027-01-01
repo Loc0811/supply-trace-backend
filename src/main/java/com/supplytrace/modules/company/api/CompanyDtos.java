@@ -1,6 +1,8 @@
 package com.supplytrace.modules.company.api;
 
 import jakarta.validation.constraints.*;
+import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -31,4 +33,23 @@ public final class CompanyDtos {
   public record View(UUID id, String name, String taxCode, UUID ownerUserId, String status) {}
 
   public record RequestCreated(UUID id, String status) {}
+
+  public record DiscoveryItem(
+      UUID id,
+      String name,
+      String taxCode,
+      Instant createdAt,
+      long memberCount,
+      List<String> bundles,
+      String relationStatus) {}
+
+  public record MyJoinRequest(
+      UUID id,
+      UUID companyId,
+      String companyName,
+      String taxCode,
+      String message,
+      String status,
+      Instant createdAt,
+      Instant reviewedAt) {}
 }

@@ -29,6 +29,16 @@ public class CompanyService {
   private final OutboxService outbox;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
+  @Transactional(readOnly = true)
+  public PageResponse<DiscoveryItem> discover(UUID userId, String q, Pageable page) {
+    return operations.discover(userId, q, page);
+  }
+
+  @Transactional(readOnly = true)
+  public PageResponse<MyJoinRequest> myJoinRequests(UUID userId, Pageable page) {
+    return operations.myJoinRequests(userId, page);
+  }
+
   @Transactional
   public View create(Create input) {
     UUID user = actors.current().userId();

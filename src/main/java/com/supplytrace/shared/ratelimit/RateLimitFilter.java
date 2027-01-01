@@ -35,7 +35,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
       group = "public-trace";
       rule = properties.publicTrace();
     } else if (request.getMethod().equals("POST")
-        && (Set.of("/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh")
+        && (Set.of(
+                    "/api/v1/auth/login",
+                    "/api/v1/auth/register",
+                    "/api/v1/auth/refresh",
+                    "/api/v1/auth/verify-email/request",
+                    "/api/v1/auth/verify-email/preview")
                 .contains(path)
             || path.startsWith("/api/v1/auth/password-reset/"))) {
       group = "auth";

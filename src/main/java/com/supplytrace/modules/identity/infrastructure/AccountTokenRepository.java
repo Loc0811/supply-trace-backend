@@ -37,6 +37,22 @@ public class AccountTokenRepository {
         .findFirst();
   }
 
+  public Optional<String> activeEmail(String hash, String purpose) {
+    return jdbc
+        .queryForList(
+            """
+            select u.email from account_tokens t join users u on u.id=t.user_id
+            where t.token_hash=? and t.purpose=?
+              and t.used_at is null and t.expires_at>CURRENT_TIMESTAMP
+              and u.status='ACTIVE'
+            """,
+            String.class,
+            hash,
+            purpose)
+        .stream()
+        .findFirst();
+  }
+
   public boolean consume(String hash, String purpose) {
     return jdbc.update(
             """

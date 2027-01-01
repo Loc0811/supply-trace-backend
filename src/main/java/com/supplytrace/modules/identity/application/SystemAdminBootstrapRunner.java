@@ -6,6 +6,7 @@ import com.supplytrace.modules.identity.domain.User;
 import com.supplytrace.modules.identity.infrastructure.UserRepository;
 import com.supplytrace.shared.audit.AuditLogService;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 
 import lombok.RequiredArgsConstructor;
@@ -37,8 +38,9 @@ public class SystemAdminBootstrapRunner implements ApplicationRunner {
           "Configure both bootstrap email and a password of 12 characters to 72 UTF-8 bytes.");
     email = email.trim().toLowerCase(Locale.ROOT);
     if (users.byEmail(email).isPresent()) return;
-    User user =
-        users.saveAndFlush(new User(email, passwords.encode(password), "System Administrator"));
+    User user = new User(email, passwords.encode(password), "System Administrator");
+    user.verifyEmail(Instant.now());
+    user = users.saveAndFlush(user);
     roles.grantToNewUser(user.getId());
     audit.record(user.getId(), null, null, "ADMIN_BOOTSTRAPPED", "USER", user.getId(), Map.of());
   }

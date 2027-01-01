@@ -6,6 +6,7 @@ import com.supplytrace.modules.identity.infrastructure.*;
 import com.supplytrace.modules.realtime.application.ConnectionRevocations;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.ratelimit.RateLimitService;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import org.springframework.core.env.*;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.*;
 
 @Service
@@ -27,25 +29,36 @@ public class AccountTokenService {
   private final TokenService tokens;
   private final AuthProperties properties;
   private final PasswordEncoder passwords;
-  private final CurrentActorProvider actors;
   private final ConnectionRevocations revocations;
   private final AuditLogService audit;
   private final Environment environment;
+  private final AccountEmailService accountEmail;
+  private final RateLimitService limits;
 
   @Transactional
-  public void requestVerification() {
-    var user = users.lockById(actors.current().userId()).orElseThrow(AccountTokenService::invalid);
-    if (user.getStatus() != UserStatus.ACTIVE) throw invalid();
-    if (user.getEmailVerifiedAt() != null) return;
-    issue(user.getId(), VERIFY, 24 * 60 * 60);
+  public void requestVerification(String email) {
+    String normalized = normalize(email);
+    requireCooldown(VERIFY, normalized);
+    var user = users.lockByEmail(normalized);
+    if (user.isPresent()
+        && user.get().getStatus() == UserStatus.ACTIVE
+        && user.get().getEmailVerifiedAt() == null)
+      issue(user.get(), VERIFY, 24 * 60 * 60, false);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void issueVerificationForNewUser(User user) {
+    issue(user, VERIFY, 24 * 60 * 60, true);
   }
 
   @Transactional
   public void requestReset(String email) {
+    String normalized = normalize(email);
+    requireCooldown(RESET, normalized);
     // The same user lock serializes reset, login, refresh and session revocation.
-    var user = users.lockByEmail(email.trim().toLowerCase(Locale.ROOT));
+    var user = users.lockByEmail(normalized);
     if (user.isPresent() && user.get().getStatus() == UserStatus.ACTIVE)
-      issue(user.get().getId(), RESET, 30 * 60);
+      issue(user.get(), RESET, 30 * 60, false);
   }
 
   @Transactional
@@ -57,6 +70,16 @@ public class AccountTokenService {
     user.verifyEmail(repository.now());
     repository.invalidate(id, VERIFY);
     audit.record(id, null, null, "EMAIL_VERIFIED", "USER", id, Map.of());
+  }
+
+  @Transactional(readOnly = true)
+  public String previewVerification(String raw) {
+    return repository.activeEmail(tokens.hash(raw), VERIFY).orElseThrow(AccountTokenService::invalid);
+  }
+
+  @Transactional(readOnly = true)
+  public String previewReset(String raw) {
+    return repository.activeEmail(tokens.hash(raw), RESET).orElseThrow(AccountTokenService::invalid);
   }
 
   @Transactional
@@ -78,20 +101,33 @@ public class AccountTokenService {
     audit.record(id, null, null, "PASSWORD_RESET_COMPLETED", "USER", id, Map.of());
   }
 
-  private void issue(UUID user, String purpose, int ttl) {
+  private String normalize(String email) {
+    return email.trim().toLowerCase(Locale.ROOT);
+  }
+
+  private void requireCooldown(String purpose, String email) {
+    var decision = limits.checkEmailCooldown(purpose, email);
+    if (!decision.allowed()) throw new TooManyRequestsException(decision.retryAfterSeconds());
+  }
+
+  private void issue(User user, String purpose, int ttl, boolean markCooldownAfterCommit) {
+    UUID userId = user.getId();
+    String email = user.getEmail();
+    String fullName = user.getFullName();
     String raw = tokens.randomRefresh();
-    repository.create(user, purpose, tokens.hash(raw), ttl);
-    if (properties.devLogAccountTokens()
-        && environment.acceptsProfiles(Profiles.of("dev", "local"))) {
-      TransactionSynchronizationManager.registerSynchronization(
-          new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
+    repository.create(userId, purpose, tokens.hash(raw), ttl);
+    TransactionSynchronizationManager.registerSynchronization(
+        new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            if (markCooldownAfterCommit) limits.markEmailCooldown(purpose, email);
+            accountEmail.send(purpose, userId, email, fullName, raw);
+            if (properties.devLogAccountTokens()
+                && environment.acceptsProfiles(Profiles.of("dev", "local")))
               log.info(
-                  "Development account token purpose={} userId={} token={}", purpose, user, raw);
-            }
-          });
-    }
+                  "Development account token purpose={} userId={} token={}", purpose, userId, raw);
+          }
+        });
   }
 
   private static BusinessRuleException invalid() {

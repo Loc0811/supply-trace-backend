@@ -11,7 +11,8 @@ public record AuthProperties(
     Duration refreshTtl,
     String bootstrapAdminEmail,
     String bootstrapAdminPassword,
-    boolean devLogAccountTokens) {
+    boolean devLogAccountTokens,
+    boolean requireEmailVerification) {
   public AuthProperties {
     if (jwtSecret == null || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32)
       throw new IllegalArgumentException("APP_JWT_SECRET must contain at least 32 UTF-8 bytes.");
