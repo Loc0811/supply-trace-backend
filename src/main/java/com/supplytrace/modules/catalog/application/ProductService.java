@@ -10,10 +10,15 @@ import com.supplytrace.modules.workspace.application.WorkspaceService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.*;
@@ -21,6 +26,7 @@ import tools.jackson.databind.*;
 @Service
 @RequiredArgsConstructor
 public class ProductService {
+  private final SearchQueryRepository searches;
   private final SupplierProductRepository suppliers;
   private final WorkspaceProductRepository products;
   private final CatalogUsageRepository usage;
@@ -33,9 +39,17 @@ public class ProductService {
   private final OutboxService outbox;
   private final ObjectMapper json;
 
-  @Transactional(readOnly = true)
-  public PageResponse<SupplierView> suppliers(UUID company, Pageable page) {
-    return PageResponse.from(suppliers.findByCompanyId(company, page).map(SupplierView::from));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<SupplierView> suppliers(
+      UUID company, SearchFilters.Basic filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+    var spec =
+        new SearchQuery(" from supplier_products x", "x", "x.created_at desc,x.id desc")
+            .and("x.company_id=:scope", "scope", company)
+            .search(filter.q(), null, "x.code", "x.name")
+            .equal("x.status", filter.status(), "ACTIVE", "INACTIVE");
+    return PageResponse.from(
+        searches.page(SupplierProduct.class, spec, page).map(SupplierView::from));
   }
 
   @Transactional
@@ -71,9 +85,16 @@ public class ProductService {
     return SupplierView.from(p);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<WorkspaceView> products(UUID workspace, Pageable page) {
-    return PageResponse.from(products.findByWorkspaceId(workspace, page).map(this::view));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<WorkspaceView> products(
+      UUID workspace, SearchFilters.Basic filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+    var spec =
+        new SearchQuery(" from workspace_products x", "x", "x.created_at desc,x.id desc")
+            .and("x.workspace_id=:scope", "scope", workspace)
+            .search(filter.q(), null, "x.code", "x.name")
+            .equal("x.status", filter.status(), "ACTIVE", "INACTIVE");
+    return PageResponse.from(searches.page(WorkspaceProduct.class, spec, page).map(this::view));
   }
 
   @Transactional

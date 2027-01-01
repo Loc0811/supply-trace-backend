@@ -6,17 +6,23 @@ import com.supplytrace.modules.realtime.domain.Notification;
 import com.supplytrace.modules.realtime.infrastructure.*;
 import com.supplytrace.shared.events.*;
 import com.supplytrace.shared.exception.ResourceNotFoundException;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
+import com.supplytrace.shared.web.NotificationCursor;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class NotificationService {
+  private final SearchQueryRepository searches;
   private final NotificationRepository notifications;
   private final NotificationQueries queries;
   private final NotificationRecipients recipients;
@@ -71,18 +77,36 @@ public class NotificationService {
     return deliveries;
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<View> list(boolean unread, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     return PageResponse.from(
-        notifications
-            .list(
-                actors.current().userId(),
-                unread,
-                PageRequest.of(
-                    page.getPageNumber(),
-                    page.getPageSize(),
-                    Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))
-            .map(this::view));
+        notifications.list(actors.current().userId(), unread, page).map(this::view));
+  }
+
+  @Transactional(readOnly = true, timeout = 5)
+  public Feed feed(boolean unreadOnly, int limit, String rawCursor) {
+    if (limit < 1 || limit > 50)
+      throw new com.supplytrace.shared.exception.BadRequestException("Invalid limit.");
+    var cursor = NotificationCursor.decode(rawCursor);
+    var spec =
+        new SearchQuery(" from notifications n", "n", "n.created_at desc,n.id desc")
+            .and("n.user_id=:user", "user", actors.current().userId());
+    if (unreadOnly) spec.and("n.read_at is null");
+    if (cursor != null)
+      spec.and(
+              "n.created_at<:time or (n.created_at=:time and n.id<:cursorId)",
+              "time",
+              cursor.time())
+          .param("cursorId", cursor.id());
+    var rows = searches.window(Notification.class, spec, limit + 1);
+    boolean hasMore = rows.size() > limit;
+    var items = rows.stream().limit(limit).map(this::view).toList();
+    String next =
+        hasMore
+            ? new NotificationCursor(items.getLast().createdAt(), items.getLast().id()).encode()
+            : null;
+    return new Feed(items, next, hasMore);
   }
 
   @Transactional

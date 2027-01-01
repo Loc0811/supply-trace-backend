@@ -9,7 +9,10 @@ import com.supplytrace.modules.transport.infrastructure.*;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.*;
@@ -17,6 +20,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.*;
@@ -24,6 +28,7 @@ import tools.jackson.databind.*;
 @Service
 @RequiredArgsConstructor
 public class TransportSelectionService {
+  private final SearchQueryRepository searches;
   private final TripRepository trips;
   private final TripStopRepository stops;
   private final TripLockService locks;
@@ -332,26 +337,37 @@ public class TransportSelectionService {
     return view(a);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<InvitationView> invitations(UUID trip) {
     boolean org = organizer(trip);
     market.requireVisible(trip, authz.company().companyId());
-    var rows = invitations.visible(trip, authz.company().companyId(), org);
+    var rows =
+        searches.window(
+            TransportInvitation.class,
+            new SearchQuery(" from transport_invitations i", "i", "i.created_at desc,i.id desc")
+                .and("i.trip_id=:trip", "trip", trip)
+                .and(":host or i.transporter_company_id=:company", "host", org)
+                .param("company", authz.company().companyId()),
+            200);
     var names =
         operations.companyNames(
             rows.stream().map(TransportInvitation::getTransporterCompanyId).toList());
     return rows.stream().map(i -> view(i, names)).toList();
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<BidView> bids(UUID trip) {
     boolean org = organizer(trip);
     UUID company = authz.company().companyId();
     market.requireVisible(trip, company);
     var bb =
-        bids.findByTripId(trip).stream()
-            .filter(b -> org || b.getTransporterCompanyId().equals(company))
-            .toList();
+        searches.window(
+            TransportBid.class,
+            new SearchQuery(" from transport_bids b", "b", "b.created_at desc,b.id desc")
+                .and("b.trip_id=:trip", "trip", trip)
+                .and(":host or b.transporter_company_id=:company", "host", org)
+                .param("company", company),
+            200);
     var rr =
         bb.isEmpty()
             ? Map.<UUID, List<TransportBidRevision>>of()
@@ -365,23 +381,28 @@ public class TransportSelectionService {
     return bb.stream().map(b -> bidView(b, rr.getOrDefault(b.getId(), List.of()), names)).toList();
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<AwardView> awards(UUID trip) {
     boolean org = organizer(trip);
     UUID company = authz.company().companyId();
     market.requireVisible(trip, company);
     var rows =
-        awards.findByTripId(trip).stream()
-            .filter(a -> org || a.getTransporterCompanyId().equals(company))
-            .toList();
+        searches.window(
+            TransportAward.class,
+            new SearchQuery(" from transport_awards a", "a", "a.selected_at desc,a.id desc")
+                .and("a.trip_id=:trip", "trip", trip)
+                .and(":host or a.transporter_company_id=:company", "host", org)
+                .param("company", company),
+            200);
     var names =
         operations.companyNames(
             rows.stream().map(TransportAward::getTransporterCompanyId).toList());
     return rows.stream().map(a -> view(a, names)).toList();
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<InvitationView> mine(Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     var rows = invitations.findByTransporterCompanyId(authz.company().companyId(), page);
     var names =
         operations.companyNames(
@@ -394,10 +415,11 @@ public class TransportSelectionService {
         rows.map(i -> view(i, names, tripRows.get(i.getTripId()), routes.get(i.getTripId()))));
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<MarketView> market(Pageable p) {
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<MarketView> market(String q, Pageable p) {
+    p = Pageables.sanitize(p, Sort.unsorted());
     UUID company = authz.company().companyId();
-    var trips = market.market(company, p);
+    var trips = market.market(company, q, p);
     var routes = routes(trips);
     var rows =
         trips.stream()
@@ -417,13 +439,7 @@ public class TransportSelectionService {
                       route.stops());
                 })
             .toList();
-    long total = market.count(company);
-    return new PageResponse<>(
-        rows,
-        p.getPageNumber(),
-        p.getPageSize(),
-        total,
-        (int) ((total + p.getPageSize() - 1) / p.getPageSize()));
+    return Pageables.response(rows, p, () -> market.count(company, q));
   }
 
   private Map<UUID, Route> routes(Collection<TransportMarketRepository.MarketTrip> trips) {

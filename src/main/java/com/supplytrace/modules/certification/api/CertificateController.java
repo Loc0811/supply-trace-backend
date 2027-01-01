@@ -3,6 +3,7 @@ package com.supplytrace.modules.certification.api;
 import com.supplytrace.modules.certification.api.CertificateDtos.*;
 import com.supplytrace.modules.certification.application.CertificateService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.*;
@@ -21,8 +22,11 @@ public class CertificateController {
 
   @GetMapping
   @PreAuthorize("@authz.isCompanyMember(#companyId)")
-  public PageResponse<CertificateView> list(@PathVariable UUID companyId, Pageable page) {
-    return certificates.list(companyId, page);
+  public PageResponse<CertificateView> list(
+      @PathVariable UUID companyId,
+      @ModelAttribute SearchFilters.Certificate filter,
+      Pageable page) {
+    return certificates.list(companyId, filter, page);
   }
 
   @PostMapping

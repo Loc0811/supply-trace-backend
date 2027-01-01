@@ -3,6 +3,7 @@ package com.supplytrace.modules.catalog.api;
 import com.supplytrace.modules.catalog.api.CatalogDtos.*;
 import com.supplytrace.modules.catalog.application.CatalogService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -21,8 +22,9 @@ public class LocationController {
 
   @GetMapping
   @PreAuthorize("@authz.isCompanyMember(#companyId)")
-  public PageResponse<LocationView> list(@PathVariable UUID companyId, Pageable page) {
-    return catalog.locations(companyId, page);
+  public PageResponse<LocationView> list(
+      @PathVariable UUID companyId, @ModelAttribute SearchFilters.Basic filter, Pageable page) {
+    return catalog.locations(companyId, filter, page);
   }
 
   @PostMapping

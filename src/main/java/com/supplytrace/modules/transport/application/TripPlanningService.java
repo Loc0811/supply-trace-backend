@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, timeout = 5)
 public class TripPlanningService {
   private final AuthorizationService authz;
   private final TripAccessEvaluator access;
@@ -30,11 +30,17 @@ public class TripPlanningService {
 
   public PageResponse<DeliveryOption> deliveries(UUID id, Pageable page) {
     authz.require(access.canManageTrip(id));
-    var trip = trips.findById(id).orElseThrow(() -> new ResourceNotFoundException("Trip was not found."));
-    if (!trip.getStatus().equals("DRAFT")) throw new ConflictException("Trip planning requires DRAFT.");
+    var trip =
+        trips.findById(id).orElseThrow(() -> new ResourceNotFoundException("Trip was not found."));
+    if (!trip.getStatus().equals("DRAFT"))
+      throw new ConflictException("Trip planning requires DRAFT.");
     UUID company = authz.company().companyId();
-    return planning.deliveries(id, company, trip.getPickupSupplierCompanyId(),
+    return planning.deliveries(
+        id,
+        company,
+        trip.getPickupSupplierCompanyId(),
         authz.canCompany(company, "COMPANY:supply_trip.manage"),
-        authz.canCompany(company, "COMPANY:pickup_trip.manage"), page);
+        authz.canCompany(company, "COMPANY:pickup_trip.manage"),
+        page);
   }
 }

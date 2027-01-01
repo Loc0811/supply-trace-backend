@@ -11,19 +11,24 @@ import com.supplytrace.modules.production.application.ProductionBatchQueryServic
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.math.BigDecimal;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class BatchService {
+  private final SearchQueryRepository searches;
   private final BatchRepository batches;
   private final BatchOperationsRepository operations;
   private final SupplyOrderAccessService orders;
@@ -34,15 +39,63 @@ public class BatchService {
   private final AuditLogService audit;
   private final OutboxService outbox;
 
-  @Transactional(readOnly = true)
-  public PageResponse<View> list(UUID company, Pageable page) {
-    return page(batches.findBySupplierCompanyId(company, page));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<View> list(UUID company, SearchFilters.Batch filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+    String q = Pageables.normalizeSearch(filter.q());
+    boolean textSearch = q != null && !Pageables.isUuid(q);
+    String from = " from batches b";
+    if (textSearch) from += " join supplier_products p on p.id=b.supplier_product_id";
+    var spec =
+        new SearchQuery(from, "b", "b.created_at desc,b.id desc")
+            .and("b.supplier_company_id=:scope", "scope", company)
+            .search(
+                q,
+                "b.id",
+                textSearch ? new String[] {"b.code", "p.code", "p.name"} : new String[] {"b.code"})
+            .statuses(
+                "b.status",
+                filter.status(),
+                "PREPARING",
+                "READY",
+                "ALLOCATED",
+                "IN_TRANSIT",
+                "RECEIVED",
+                "REJECTED_ON_DELIVERY",
+                "CANCELLED");
+    return page(searches.page(Batch.class, spec, page));
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<View> workspace(UUID workspace, Pageable page) {
-    return page(
-        batches.byWorkspace(workspace, PageRequest.of(page.getPageNumber(), page.getPageSize())));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<View> workspace(UUID workspace, SearchFilters.Batch filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+    String q = Pageables.normalizeSearch(filter.q());
+    boolean textSearch = q != null && !Pageables.isUuid(q);
+    String from = " from batches b join supply_orders o on o.id=b.order_id";
+    if (textSearch)
+      from +=
+          " join supplier_products p on p.id=b.supplier_product_id"
+              + " join companies c on c.id=b.supplier_company_id";
+    var spec =
+        new SearchQuery(from, "b", "b.created_at desc,b.id desc")
+            .and("o.workspace_id=:scope", "scope", workspace)
+            .search(
+                q,
+                "b.id",
+                textSearch
+                    ? new String[] {"b.code", "p.code", "p.name", "c.name"}
+                    : new String[] {"b.code"})
+            .statuses(
+                "b.status",
+                filter.status(),
+                "PREPARING",
+                "READY",
+                "ALLOCATED",
+                "IN_TRANSIT",
+                "RECEIVED",
+                "REJECTED_ON_DELIVERY",
+                "CANCELLED");
+    return page(searches.page(Batch.class, spec, page));
   }
 
   @Transactional(readOnly = true)
@@ -105,7 +158,8 @@ public class BatchService {
         || b.getPreparedQuantity().compareTo(requested) < 0
         || b.getPreparedQuantity().compareTo(maxAllowed) > 0)
       throw new BusinessRuleException(
-          "Production cycle and prepared quantity within 100%..110% of requested quantity are required before READY.");
+          "Production cycle and prepared quantity within 100%..110% of requested quantity are"
+              + " required before READY.");
     production.requireUsableCycle(b.getProductionCycleId(), company, b.getSupplierProductId());
     catalog.validateQuantityForUnit(b.getUnitId(), b.getPreparedQuantity());
     for (UUID revision : operations.certificates(id))

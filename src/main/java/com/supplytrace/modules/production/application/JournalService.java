@@ -8,10 +8,11 @@ import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,21 +39,21 @@ public class JournalService {
     return view(j);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<JournalView> list(UUID company, UUID cycle, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     production.requireCycle(company, cycle);
     return PageResponse.from(journals.findByProductionCycleId(cycle, page).map(this::view));
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<RevisionView> revisions(UUID company, UUID journalId, Pageable page) {
+    page =
+        Pageables.sanitize(page, Sort.by(Sort.Order.desc("revisionNumber"), Sort.Order.desc("id")));
     UUID cycle = journals.cycleId(journalId).orElseThrow(this::missing);
     production.requireCycle(company, cycle);
     return PageResponse.from(
-        revisions
-            .findByJournalIdOrderByRevisionNumberDesc(
-                journalId, PageRequest.of(page.getPageNumber(), page.getPageSize()))
-            .map(this::view));
+        revisions.findByJournalIdOrderByRevisionNumberDesc(journalId, page).map(this::view));
   }
 
   @Transactional

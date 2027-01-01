@@ -1,0 +1,37 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE INDEX audit_logs_v14_page_1 ON audit_logs (occurred_at DESC, id DESC);
+CREATE INDEX audit_logs_v14_page_2 ON audit_logs (company_id, occurred_at DESC, id DESC);
+CREATE INDEX companies_v14_page_3 ON companies (created_at DESC, id DESC);
+CREATE INDEX users_v14_page_4 ON users (created_at DESC, id DESC);
+CREATE INDEX batches_v14_page_5 ON batches (supplier_company_id, created_at DESC, id DESC);
+CREATE INDEX goods_receipts_v14_page_6 ON goods_receipts (workspace_id, received_at DESC, id DESC);
+CREATE INDEX inventory_entries_v14_page_7 ON inventory_entries (workspace_id, recorded_at DESC, id DESC);
+CREATE INDEX supply_orders_v14_page_8 ON supply_orders (workspace_id, created_at DESC, id DESC);
+CREATE INDEX production_cycles_v14_page_9 ON production_cycles (company_id, started_on DESC, id DESC);
+CREATE INDEX certificates_v14_page_10 ON certificates (company_id, created_at DESC, id DESC);
+CREATE INDEX vehicles_v14_page_11 ON vehicles (company_id, plate_number ASC, id ASC);
+CREATE INDEX locations_v14_page_12 ON locations (company_id, name ASC, id ASC);
+CREATE INDEX supplier_products_v14_page_13 ON supplier_products (company_id, created_at DESC, id DESC);
+CREATE INDEX workspace_products_v14_page_14 ON workspace_products (workspace_id, created_at DESC, id DESC);
+CREATE INDEX notifications_v14_page_15 ON notifications (user_id, created_at DESC, id DESC);
+
+CREATE INDEX companies_v14_name_trgm ON companies USING gin (name gin_trgm_ops);
+CREATE INDEX companies_v14_tax_code_trgm ON companies USING gin (tax_code gin_trgm_ops);
+CREATE INDEX users_v14_email_trgm ON users USING gin (email gin_trgm_ops);
+CREATE INDEX users_v14_full_name_trgm ON users USING gin (full_name gin_trgm_ops);
+CREATE INDEX workspaces_v14_name_trgm ON workspaces USING gin (name gin_trgm_ops);
+CREATE INDEX batches_v14_code_trgm ON batches USING gin (code gin_trgm_ops);
+CREATE INDEX trips_v14_code_trgm ON trips USING gin (code gin_trgm_ops);
+CREATE INDEX supply_orders_v14_code_trgm ON supply_orders USING gin (code gin_trgm_ops);
+CREATE INDEX supplier_products_v14_code_trgm ON supplier_products USING gin (code gin_trgm_ops);
+CREATE INDEX supplier_products_v14_name_trgm ON supplier_products USING gin (name gin_trgm_ops);
+CREATE INDEX workspace_products_v14_code_trgm ON workspace_products USING gin (code gin_trgm_ops);
+CREATE INDEX workspace_products_v14_name_trgm ON workspace_products USING gin (name gin_trgm_ops);
+CREATE INDEX locations_v14_name_trgm ON locations USING gin (name gin_trgm_ops);
+CREATE INDEX locations_v14_address_trgm ON locations USING gin (address gin_trgm_ops);
+CREATE INDEX vehicles_v14_plate_number_trgm ON vehicles USING gin (plate_number gin_trgm_ops);
+CREATE INDEX production_cycles_v14_name_trgm ON production_cycles USING gin (name gin_trgm_ops);
+CREATE INDEX certificate_revisions_v14_name_trgm ON certificate_revisions USING gin (name gin_trgm_ops);
+CREATE INDEX certificate_revisions_v14_number_trgm ON certificate_revisions USING gin (number gin_trgm_ops);
+CREATE INDEX certificate_revisions_v14_issuer_trgm ON certificate_revisions USING gin (issuer gin_trgm_ops);

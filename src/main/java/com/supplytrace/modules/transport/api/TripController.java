@@ -6,6 +6,7 @@ import com.supplytrace.modules.transport.application.TripManifestService;
 import com.supplytrace.modules.transport.application.TripQueryService;
 import com.supplytrace.shared.idempotency.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.*;
@@ -83,16 +84,17 @@ public class TripController {
 
   @GetMapping("/trips")
   @PreAuthorize("isAuthenticated()")
-  public PageResponse<Summary> list(Pageable page) {
-    return queries.list(page);
+  public PageResponse<Summary> list(@ModelAttribute SearchFilters.Trip filter, Pageable page) {
+    return queries.list(filter, page);
   }
 
   @GetMapping("/workspaces/{workspaceId}/trips")
   @PreAuthorize(
       "@authz.canWorkspace(#workspaceId,'WORKSPACE:delivery.view') or"
           + " @authz.canWorkspace(#workspaceId,'WORKSPACE:receipt.confirm')")
-  public PageResponse<Summary> workspaceTrips(@PathVariable UUID workspaceId, Pageable page) {
-    return queries.workspace(workspaceId, page);
+  public PageResponse<Summary> workspaceTrips(
+      @PathVariable UUID workspaceId, @ModelAttribute SearchFilters.Trip filter, Pageable page) {
+    return queries.workspace(workspaceId, filter, page);
   }
 
   @GetMapping("/trips/{tripId}/events")

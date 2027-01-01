@@ -5,6 +5,7 @@ import com.supplytrace.modules.procurement.api.ProcurementDtos.*;
 import com.supplytrace.modules.procurement.application.SupplyOrderService;
 import com.supplytrace.shared.idempotency.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.*;
@@ -70,8 +71,9 @@ public class SupplyOrderController {
   @PreAuthorize(
       "@authz.canWorkspace(#workspaceId,'WORKSPACE:order.manage') or"
           + " @authz.canWorkspace(#workspaceId,'WORKSPACE:order.respond')")
-  public PageResponse<OrderView> list(@PathVariable UUID workspaceId, Pageable page) {
-    return orders.list(workspaceId, page);
+  public PageResponse<OrderView> list(
+      @PathVariable UUID workspaceId, @ModelAttribute SearchFilters.Order filter, Pageable page) {
+    return orders.list(workspaceId, filter, page);
   }
 
   @GetMapping("/{orderId}")

@@ -29,7 +29,7 @@ public class RoleService {
   private final WorkspaceService workspaces;
   private final AuditLogService audit;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<View> list(boolean company, UUID id, Pageable page) {
     return operations.list(company, company ? id : authz.participation(id), page);
   }

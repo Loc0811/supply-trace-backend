@@ -11,11 +11,13 @@ import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
@@ -36,8 +38,9 @@ public class SupplyAwardService {
   private final OutboxService outbox;
   private final SupplySchedulePolicy schedule;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<AwardView> list(UUID workspace, UUID order, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("selectedAt"), Sort.Order.desc("id")));
     access.readVisible(workspace, order);
     boolean buyer = authz.canWorkspace(workspace, "WORKSPACE:order.manage");
     var rows = awards.visible(order, authz.company().companyId(), buyer, page);

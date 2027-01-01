@@ -3,6 +3,7 @@ package com.supplytrace.modules.transport.api;
 import com.supplytrace.modules.transport.api.VehicleDtos.*;
 import com.supplytrace.modules.transport.application.VehicleService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.*;
@@ -23,8 +24,9 @@ public class VehicleController {
   @PreAuthorize(
       "@authz.canCompany(#companyId,'COMPANY:vehicle.manage') or"
           + " @authz.canCompany(#companyId,'COMPANY:transport.dispatch')")
-  public PageResponse<View> list(@PathVariable UUID companyId, Pageable page) {
-    return vehicles.list(companyId, page);
+  public PageResponse<View> list(
+      @PathVariable UUID companyId, @ModelAttribute SearchFilters.Basic filter, Pageable page) {
+    return vehicles.list(companyId, filter, page);
   }
 
   @PostMapping

@@ -4,7 +4,11 @@ import java.util.List;
 import org.springframework.data.domain.Page;
 
 public record PageResponse<T>(
-    List<T> content, int page, int size, long totalElements, int totalPages) {
+    List<T> content, int page, int size, long totalElements, int totalPages, boolean totalCapped) {
+  public PageResponse(List<T> content, int page, int size, long totalElements, int totalPages) {
+    this(content, page, size, totalElements, totalPages, false);
+  }
+
   public PageResponse {
     content = List.copyOf(content);
   }

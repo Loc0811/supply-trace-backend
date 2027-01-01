@@ -9,17 +9,23 @@ import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class CertificateService {
+  private final SearchQueryRepository searches;
   private final CertificateRepository certificates;
   private final CertificateRevisionRepository revisions;
   private final CompanyService companies;
@@ -39,9 +45,33 @@ public class CertificateService {
     return view(cert);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<CertificateView> list(UUID company, Pageable page) {
-    return PageResponse.from(certificates.findByCompanyId(company, page).map(this::view));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<CertificateView> list(
+      UUID company, SearchFilters.Certificate filter, Pageable page) {
+    Pageables.allowed(filter.sortDir(), "sortDir", "asc", "desc");
+    String dir = filter.sortDir() == null ? "desc" : filter.sortDir();
+    page =
+        Pageables.sanitize(
+            page,
+            Sort.by(
+                new Sort.Order(Sort.Direction.fromString(dir), "createdAt"),
+                new Sort.Order(Sort.Direction.fromString(dir), "id")));
+    var spec =
+        new SearchQuery(
+                " from certificates c left join lateral (select r.* from certificate_revisions r"
+                    + " where r.certificate_id=c.id order by r.revision_number desc,r.id desc limit"
+                    + " 1) latest on true",
+                "c",
+                "c.created_at " + dir + ",c.id " + dir)
+            .and("c.company_id=:company", "company", company)
+            .search(filter.q(), null, "latest.name", "latest.number", "latest.issuer")
+            .equal("c.scope", filter.scope(), "SUPPLY", "TRANSPORT", "DISTRIBUTION");
+    Pageables.allowed(
+        filter.status(), "status", "DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "REVOKED");
+    if ("REVOKED".equals(filter.status())) spec.and("c.status='REVOKED'");
+    else if (filter.status() != null)
+      spec.and("c.status='ACTIVE' and latest.review_status=:review", "review", filter.status());
+    return PageResponse.from(searches.page(Certificate.class, spec, page).map(this::view));
   }
 
   @Transactional

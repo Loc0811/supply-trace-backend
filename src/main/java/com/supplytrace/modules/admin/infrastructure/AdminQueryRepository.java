@@ -1,13 +1,15 @@
 package com.supplytrace.modules.admin.infrastructure;
 
 import com.supplytrace.modules.admin.api.AdminDtos.*;
-import com.supplytrace.shared.exception.BusinessRuleException;
+import com.supplytrace.shared.exception.BadRequestException;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.sql.*;
 import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.*;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -31,15 +33,14 @@ public class AdminQueryRepository {
       String keywordColumns,
       Map<String, Object> args) {
     String where = " where true";
-    if (status != null && !status.isBlank()) {
-      if (!statuses.contains(status)) throw new BusinessRuleException("Unknown status.");
+    if (status != null) {
+      if (!statuses.contains(status)) throw new BadRequestException("Unknown status.");
       where += " and x.status=:status";
       args.put("status", status);
     }
-    if (keyword != null && !keyword.isBlank()) {
-      String q = keyword.trim();
-      if (q.length() > 254) throw new BusinessRuleException("Keyword is too long.");
-      args.put("keyword", "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+    String q = Pageables.normalizeSearch(keyword);
+    if (q != null) {
+      args.put("keyword", "%" + Pageables.escapeLike(q) + "%");
       where += " and (" + keywordColumns + ")";
     }
     return where;
@@ -52,7 +53,7 @@ public class AdminQueryRepository {
             status,
             keyword,
             Set.of("ACTIVE", "SUSPENDED", "ARCHIVED"),
-            "x.name ilike :keyword escape '!' or coalesce(x.tax_code,'') ilike :keyword escape '!'",
+            "x.name ilike :keyword escape '!' or x.tax_code ilike :keyword escape '!'",
             args);
     String tables = " from companies x join users u on u.id=x.owner_user_id";
     return page(
@@ -88,10 +89,10 @@ public class AdminQueryRepository {
             + " join companies c on c.id=m.company_id";
     String select =
         """
-        select x.id,x.email,x.full_name,x.status,x.email_verified_at,x.created_at,c.id company_id,c.name company_name,
-        array(select r.code from user_system_roles ur join system_roles r on r.id=ur.role_id
-          where ur.user_id=x.id and r.status='ACTIVE' order by r.code) system_roles
-        """;
+select x.id,x.email,x.full_name,x.status,x.email_verified_at,x.created_at,c.id company_id,c.name company_name,
+array(select r.code from user_system_roles ur join system_roles r on r.id=ur.role_id
+  where ur.user_id=x.id and r.status='ACTIVE' order by r.code) system_roles
+""";
     return page(
         select + tables,
         "select count(*)" + tables,
@@ -117,15 +118,14 @@ public class AdminQueryRepository {
   }
 
   public PageResponse<AuditView> audits(AuditFilter f, Pageable page) {
-    if (f.from() != null && f.to() != null && f.from().isAfter(f.to()))
-      throw new BusinessRuleException("from must not be after to.");
+    Pageables.range(f.from(), f.to());
     Map<String, Object> args = new HashMap<>();
     StringBuilder where = new StringBuilder(" where true");
     add(where, args, "company_id", "company", f.companyId());
     add(where, args, "workspace_id", "workspace", f.workspaceId());
     add(where, args, "actor_user_id", "actor", f.actorUserId());
-    add(where, args, "action", "action", f.action());
-    add(where, args, "entity_type", "entityType", f.entityType());
+    add(where, args, "action", "action", Pageables.normalizeSearch(f.action()));
+    add(where, args, "entity_type", "entityType", Pageables.normalizeSearch(f.entityType()));
     add(where, args, "entity_id", "entity", f.entityId());
     if (f.from() != null) {
       where.append(" and x.occurred_at>=:from");
@@ -176,15 +176,34 @@ public class AdminQueryRepository {
       Pageable page,
       String order,
       RowMapper<T> mapper) {
-    long total = Objects.requireNonNull(jdbc.queryForObject(count + where, args, Long.class));
+    page = Pageables.sanitize(page, Sort.unsorted());
     args.put("limit", page.getPageSize());
     args.put("offset", page.getOffset());
-    return new PageResponse<>(
+    var rows =
         jdbc.query(
-            select + where + " order by " + order + " limit :limit offset :offset", args, mapper),
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+            select + where + " order by " + order + " limit :limit offset :offset", args, mapper);
+    boolean capped = select.contains("from audit_logs");
+    var result =
+        Pageables.response(
+            rows,
+            page,
+            () ->
+                jdbc.queryForObject(
+                    capped
+                        ? "select count(*) from (select 1 from audit_logs x"
+                            + where
+                            + " limit 10001) t"
+                        : count + where,
+                    args,
+                    Long.class));
+    if (capped && result.totalElements() > 10000)
+      return new PageResponse<>(
+          rows,
+          result.page(),
+          result.size(),
+          10000,
+          (10000 + result.size() - 1) / result.size(),
+          true);
+    return result;
   }
 }

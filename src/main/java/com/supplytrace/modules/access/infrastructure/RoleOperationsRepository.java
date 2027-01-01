@@ -3,9 +3,11 @@ package com.supplytrace.modules.access.infrastructure;
 import com.supplytrace.modules.access.api.RoleDtos.View;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -32,11 +34,10 @@ public class RoleOperationsRepository {
   }
 
   public PageResponse<View> list(boolean company, UUID scope, Pageable page) {
+    page = Pageables.sanitize(page, Sort.unsorted());
     String table = prefix(company) + "_roles",
         column = company ? "company_id" : "workspace_company_id";
-    long total =
-        jdbc.queryForObject(
-            "select count(*) from " + table + " where " + column + "=?", Long.class, scope);
+
     var roles =
         jdbc.query(
             "select id,name,status,"
@@ -74,7 +75,7 @@ public class RoleOperationsRepository {
                       .add(r.getString("permission_code")),
           roles.stream().map(View::id).toArray());
     }
-    return new PageResponse<>(
+    return Pageables.response(
         roles.stream()
             .map(
                 r ->
@@ -85,10 +86,10 @@ public class RoleOperationsRepository {
                         r.systemDefault(),
                         rights.getOrDefault(r.id(), Set.of())))
             .toList(),
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+        page,
+        () ->
+            jdbc.queryForObject(
+                "select count(*) from " + table + " where " + column + "=?", Long.class, scope));
   }
 
   public UUID companyMember(UUID company, UUID member) {

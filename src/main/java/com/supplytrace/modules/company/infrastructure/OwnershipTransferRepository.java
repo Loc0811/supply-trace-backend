@@ -37,12 +37,12 @@ public class OwnershipTransferRepository {
   public List<View> list(UUID company) {
     return jdbc.query(
         """
-        select t.id,t.company_id,t.from_user_id,f.full_name,t.to_user_id,u.full_name,
-          case when t.status='PENDING' and t.expires_at<=clock_timestamp() then 'EXPIRED' else t.status end,
-          t.created_at,t.expires_at,t.resolved_at
-        from ownership_transfer_requests t join users f on f.id=t.from_user_id
-        join users u on u.id=t.to_user_id where t.company_id=? order by t.created_at desc,t.id desc
-        """,
+select t.id,t.company_id,t.from_user_id,f.full_name,t.to_user_id,u.full_name,
+  case when t.status='PENDING' and t.expires_at<=clock_timestamp() then 'EXPIRED' else t.status end,
+  t.created_at,t.expires_at,t.resolved_at
+from ownership_transfer_requests t join users f on f.id=t.from_user_id
+join users u on u.id=t.to_user_id where t.company_id=? order by t.created_at desc,t.id desc limit 200
+""",
         (r, n) ->
             new View(
                 r.getObject(1, UUID.class),

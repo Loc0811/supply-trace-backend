@@ -8,17 +8,23 @@ import com.supplytrace.modules.identity.application.CurrentActorProvider;
 import com.supplytrace.modules.workspace.application.WorkspaceService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.math.BigDecimal;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class CatalogService {
+  private final SearchQueryRepository searches;
   private final UnitRepository units;
   private final LocationRepository locations;
   private final CatalogUsageRepository usage;
@@ -27,8 +33,9 @@ public class CatalogService {
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<UnitView> units(Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.asc("code"), Sort.Order.asc("id")));
     return PageResponse.from(units.findByActiveTrue(page).map(UnitView::from));
   }
 
@@ -55,9 +62,16 @@ public class CatalogService {
     return UnitView.from(u);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<LocationView> locations(UUID company, Pageable page) {
-    return PageResponse.from(locations.findByCompanyId(company, page).map(LocationView::from));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<LocationView> locations(
+      UUID company, SearchFilters.Basic filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.asc("name"), Sort.Order.asc("id")));
+    var spec =
+        new SearchQuery(" from locations x", "x", "x.name asc,x.id asc")
+            .and("x.company_id=:scope", "scope", company)
+            .search(filter.q(), null, "x.name", "x.address")
+            .equal("x.status", filter.status(), "ACTIVE", "INACTIVE");
+    return PageResponse.from(searches.page(Location.class, spec, page).map(LocationView::from));
   }
 
   @Transactional

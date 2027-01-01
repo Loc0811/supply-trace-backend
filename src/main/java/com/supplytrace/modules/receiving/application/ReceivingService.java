@@ -10,16 +10,21 @@ import com.supplytrace.modules.transport.application.TransportReceivingService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class ReceivingService {
+  private final SearchQueryRepository searches;
   private final GoodsReceiptRepository receipts;
   private final InventoryEntryRepository inventory;
   private final ReceivingOperations operations;
@@ -97,8 +102,9 @@ public class ReceivingService {
     return view(r, operations.files(r.getId()));
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<ReceiptView> list(UUID workspace, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("receivedAt"), Sort.Order.desc("id")));
     var rows = receipts.findByWorkspaceId(workspace, page);
     var links = operations.files(rows.getContent().stream().map(GoodsReceipt::getId).toList());
     return PageResponse.from(rows.map(r -> view(r, links.getOrDefault(r.getId(), List.of()))));
@@ -114,11 +120,18 @@ public class ReceivingService {
     return view(r, operations.files(id));
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<EntryView> entries(UUID workspace, Pageable page) {
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<EntryView> entries(UUID workspace, UUID workspaceProductId, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("recordedAt"), Sort.Order.desc("id")));
+    var spec =
+        new SearchQuery(" from inventory_entries x", "x", "x.recorded_at desc,x.id desc")
+            .and("x.workspace_id=:workspace", "workspace", workspace);
+    if (workspaceProductId != null)
+      spec.and("x.workspace_product_id=:product", "product", workspaceProductId);
+
     return PageResponse.from(
-        inventory
-            .findByWorkspaceId(workspace, page)
+        searches
+            .page(InventoryEntry.class, spec, page)
             .map(
                 e ->
                     new EntryView(
@@ -131,7 +144,7 @@ public class ReceivingService {
                         e.getRecordedAt())));
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public Map<String, Object> summary(UUID workspace) {
     return Map.of("label", "Tổng lượng đã nhập kho", "groups", operations.summary(workspace));
   }

@@ -174,40 +174,42 @@ public class WorkspaceService {
     record(workspace, "WORKSPACE_MEMBER_REVOKED", member);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<Map<String, Object>> list(Pageable page) {
-    return operations.list(authz.company().companyId(), page);
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<Map<String, Object>> list(String q, String relation, Pageable page) {
+    return operations.list(authz.company().companyId(), q, relation, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> discover(String q, Pageable page) {
     return operations.discover(authz.company().companyId(), q, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> myJoinRequests(Pageable page) {
     return operations.myJoinRequests(authz.company().companyId(), page);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<Map<String, Object>> companies(UUID id, Pageable page) {
-    return operations.companies(id, page);
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<Map<String, Object>> companies(
+      UUID id, String q, String status, Pageable page) {
+    return operations.companies(id, q, status, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<String> myPermissions(UUID workspace) {
     UUID participation = authz.participation(workspace);
     return operations.permissions(participation);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> requests(UUID id, Pageable page) {
     return operations.requests(id, page);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<Map<String, Object>> members(UUID id, Pageable page) {
-    return operations.members(authz.participation(id), page);
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<Map<String, Object>> members(
+      UUID id, String q, String status, Pageable page) {
+    return operations.members(authz.participation(id), q, status, page);
   }
 
   @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)

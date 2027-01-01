@@ -14,6 +14,29 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+  @ExceptionHandler({
+    org.springframework.dao.QueryTimeoutException.class,
+    org.springframework.transaction.TransactionTimedOutException.class
+  })
+  ProblemDetail queryTimeout(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(
+        HttpStatus.SERVICE_UNAVAILABLE, "Query timed out. Narrow your filters and retry.");
+  }
+
+  @ExceptionHandler({
+    org.springframework.data.core.PropertyReferenceException.class,
+    org.springframework.dao.InvalidDataAccessApiUsageException.class
+  })
+  ProblemDetail invalidQuery(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(
+        HttpStatus.BAD_REQUEST, "Invalid query or sort parameter.");
+  }
+
+  @ExceptionHandler(org.springframework.web.bind.ServletRequestBindingException.class)
+  ProblemDetail invalidBinding(Exception ex) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid request parameter.");
+  }
+
   @ExceptionHandler(EmailNotVerifiedException.class)
   ProblemDetail emailNotVerified(EmailNotVerifiedException ex) {
     var problem = domain(ex);

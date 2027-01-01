@@ -29,12 +29,12 @@ public class CompanyService {
   private final OutboxService outbox;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<DiscoveryItem> discover(UUID userId, String q, Pageable page) {
     return operations.discover(userId, q, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<MyJoinRequest> myJoinRequests(UUID userId, Pageable page) {
     return operations.myJoinRequests(userId, page);
   }
@@ -184,17 +184,17 @@ public class CompanyService {
         Map.of("bundle", code));
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<Map<String, Object>> bundles(UUID company) {
     return operations.bundles(company);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
     return operations.members(company, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> requests(UUID company, Pageable page) {
     return operations.requests(company, page);
   }

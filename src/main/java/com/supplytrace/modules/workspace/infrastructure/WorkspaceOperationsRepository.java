@@ -2,9 +2,11 @@ package com.supplytrace.modules.workspace.infrastructure;
 
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -268,61 +270,73 @@ public class WorkspaceOperationsRepository {
     jdbc.update("update workspace_memberships set status='REVOKED' where id=?", member);
   }
 
-  public PageResponse<Map<String, Object>> list(UUID company, Pageable page) {
-    return page(
+  public PageResponse<Map<String, Object>> list(
+      UUID company, String q, String relation, Pageable page) {
+    Pageables.allowed(relation, "relation", "owned", "partner");
+    var args = new HashMap<String, Object>();
+    args.put("company", company);
+    String tables =
+        " from workspaces w join companies c on c.id=w.owner_company_id join workspace_companies wc"
+            + " on wc.workspace_id=w.id";
+    String where =
+        " where wc.company_id=:company and wc.status='ACTIVE' and wc.left_at is null and"
+            + " w.status='ACTIVE'";
+    if ("owned".equals(relation)) where += " and w.owner_company_id=:company";
+    if ("partner".equals(relation)) where += " and w.owner_company_id<>:company";
+    String search = Pageables.normalizeSearch(q);
+    if (search != null) {
+      args.put("pattern", "%" + Pageables.escapeLike(search) + "%");
+      where += " and (w.name ilike :pattern escape '!' or c.name ilike :pattern escape '!')";
+    }
+    return namedPage(
         "select w.id,w.name,w.description,w.status,w.owner_company_id,c.name as owner_company_name"
-            + " from workspaces w join companies c on c.id=w.owner_company_id join"
-            + " workspace_companies wc on wc.workspace_id=w.id where wc.company_id=? and"
-            + " wc.status='ACTIVE' and wc.left_at is null and w.status='ACTIVE' order by"
-            + " w.created_at,w.id",
-        "select count(*) from workspaces w join workspace_companies wc on wc.workspace_id=w.id"
-            + " where wc.company_id=? and wc.status='ACTIVE' and wc.left_at is null and"
-            + " w.status='ACTIVE'",
-        company,
+            + tables
+            + where
+            + " order by w.created_at desc,w.id desc",
+        "select count(*)" + tables + where,
+        args,
         page);
   }
 
   public PageResponse<Map<String, Object>> discover(UUID company, String q, Pageable page) {
-    String search = q == null ? "" : q.trim();
+    page = Pageables.sanitize(page, Sort.unsorted());
+    String search = Pageables.normalizeSearch(q);
     Map<String, Object> args = new HashMap<>();
     args.put("company", company);
     String from = " from workspaces w join companies c on c.id=w.owner_company_id";
     String where =
         " where w.status='ACTIVE' and c.status='ACTIVE' and w.owner_company_id<>:company";
-    if (!search.isEmpty()) {
+    if (Pageables.isUuid(search)) {
+      args.put("uuid", UUID.fromString(search));
+      where += " and w.id=:uuid";
+    } else if (search != null) {
       // Bind the search and treat LIKE metacharacters as literal user input.
-      args.put(
-          "pattern", "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
-      args.put("query", search);
+      args.put("pattern", "%" + Pageables.escapeLike(search) + "%");
       where +=
           " and (w.name ilike :pattern escape '!' or coalesce(w.description,'') ilike :pattern"
-              + " escape '!' or c.name ilike :pattern escape '!' or w.id::text=:query)";
+              + " escape '!' or c.name ilike :pattern escape '!')";
     }
-    long total = named.queryForObject("select count(*)" + from + where, args, Long.class);
+    String countSql = "select count(*)" + from + where;
     args.put("limit", page.getPageSize());
     args.put("offset", page.getOffset());
     var content =
         named.queryForList(
             """
-            select w.id,w.name,w.description,w.owner_company_id,c.name as owner_company_name,w.created_at,
-              (select count(*) from workspace_companies p where p.workspace_id=w.id and p.status='ACTIVE') as partner_count,
-              coalesce(
-                (select p.status from workspace_companies p where p.workspace_id=w.id and p.company_id=:company
-                  and p.left_at is null and p.status in ('ACTIVE','SUSPENDED')),
-                case when exists(select 1 from workspace_join_requests r where r.workspace_id=w.id
-                  and r.company_id=:company and r.status='PENDING') then 'PENDING' else 'NONE' end
-              ) as relation_status
-            """
+select w.id,w.name,w.description,w.owner_company_id,c.name as owner_company_name,w.created_at,
+  (select count(*) from workspace_companies p where p.workspace_id=w.id and p.status='ACTIVE') as partner_count,
+  coalesce(
+    (select p.status from workspace_companies p where p.workspace_id=w.id and p.company_id=:company
+      and p.left_at is null and p.status in ('ACTIVE','SUSPENDED')),
+    case when exists(select 1 from workspace_join_requests r where r.workspace_id=w.id
+      and r.company_id=:company and r.status='PENDING') then 'PENDING' else 'NONE' end
+  ) as relation_status
+"""
                 + from
                 + where
                 + " order by w.created_at desc,w.id limit :limit offset :offset",
             args);
-    return new PageResponse<>(
-        content,
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+    return Pageables.response(
+        content, page, () -> named.queryForObject(countSql, args, Long.class));
   }
 
   public PageResponse<Map<String, Object>> myJoinRequests(UUID company, Pageable page) {
@@ -339,14 +353,30 @@ public class WorkspaceOperationsRepository {
         page);
   }
 
-  public PageResponse<Map<String, Object>> companies(UUID workspace, Pageable page) {
+  public PageResponse<Map<String, Object>> companies(
+      UUID workspace, String q, String status, Pageable page) {
+    Pageables.allowed(status, "status", "ACTIVE", "SUSPENDED", "LEFT");
+    var args = new HashMap<String, Object>();
+    args.put("scope", workspace);
+    String tables = " from workspace_companies wc join companies c on c.id=wc.company_id",
+        where = " where wc.workspace_id=:scope";
+    String search = Pageables.normalizeSearch(q);
+    if (search != null) {
+      args.put("pattern", "%" + Pageables.escapeLike(search) + "%");
+      where += " and (c.name ilike :pattern escape '!')";
+    }
+    if (status != null) {
+      args.put("status", status);
+      where += " and wc.status=:status";
+    }
     var companies =
-        page(
-            "select wc.id,wc.company_id,c.name,wc.status,wc.joined_at,wc.left_at from"
-                + " workspace_companies wc join companies c on c.id=wc.company_id where"
-                + " wc.workspace_id=? order by wc.joined_at,wc.id",
-            "select count(*) from workspace_companies where workspace_id=?",
-            workspace,
+        namedPage(
+            "select wc.id,wc.company_id,c.name,wc.status,wc.joined_at,wc.left_at"
+                + tables
+                + where
+                + " order by wc.joined_at,wc.id",
+            "select count(*)" + tables + where,
+            args,
             page);
     if (companies.content().isEmpty()) return companies;
     String slots = String.join(",", Collections.nCopies(companies.content().size(), "?"));
@@ -391,15 +421,36 @@ public class WorkspaceOperationsRepository {
         page);
   }
 
-  public PageResponse<Map<String, Object>> members(UUID participation, Pageable page) {
+  public PageResponse<Map<String, Object>> members(
+      UUID participation, String q, String status, Pageable page) {
+    Pageables.allowed(status, "status", "ACTIVE", "REVOKED");
+    var args = new HashMap<String, Object>();
+    args.put("scope", participation);
+    String
+        tables =
+            " from workspace_memberships wm join company_memberships cm on"
+                + " cm.id=wm.company_membership_id join users u on u.id=cm.user_id",
+        where = " where wm.workspace_company_id=:scope";
+    String search = Pageables.normalizeSearch(q);
+    if (search != null) {
+      args.put("pattern", "%" + Pageables.escapeLike(search) + "%");
+      where +=
+          " and (u.full_name ilike :pattern escape '!' or exists(select 1 from"
+              + " workspace_member_roles mr join workspace_roles r on r.id=mr.role_id where"
+              + " mr.workspace_membership_id=wm.id and r.name ilike :pattern escape '!'))";
+    }
+    if (status != null) {
+      args.put("status", status);
+      where += " and wm.status=:status";
+    }
     var members =
-        page(
-            "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,wm.status from"
-                + " workspace_memberships wm join company_memberships cm on"
-                + " cm.id=wm.company_membership_id join users u on u.id=cm.user_id where"
-                + " wm.workspace_company_id=? order by wm.assigned_at,wm.id",
-            "select count(*) from workspace_memberships where workspace_company_id=?",
-            participation,
+        namedPage(
+            "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,wm.status"
+                + tables
+                + where
+                + " order by wm.assigned_at,wm.id",
+            "select count(*)" + tables + where,
+            args,
             page);
     if (members.content().isEmpty()) return members;
     String slots = String.join(",", Collections.nCopies(members.content().size(), "?"));
@@ -452,12 +503,18 @@ public class WorkspaceOperationsRepository {
   }
 
   private PageResponse<Map<String, Object>> page(String sql, String count, UUID id, Pageable page) {
-    long total = jdbc.queryForObject(count, Long.class, id);
-    return new PageResponse<>(
-        jdbc.queryForList(sql + " limit ? offset ?", id, page.getPageSize(), page.getOffset()),
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+    page = Pageables.sanitize(page, Sort.unsorted());
+    var rows =
+        jdbc.queryForList(sql + " limit ? offset ?", id, page.getPageSize(), page.getOffset());
+    return Pageables.response(rows, page, () -> jdbc.queryForObject(count, Long.class, id));
+  }
+
+  private PageResponse<Map<String, Object>> namedPage(
+      String sql, String count, Map<String, Object> args, Pageable page) {
+    page = Pageables.sanitize(page, Sort.unsorted());
+    args.put("limit", page.getPageSize());
+    args.put("offset", page.getOffset());
+    var rows = named.queryForList(sql + " limit :limit offset :offset", args);
+    return Pageables.response(rows, page, () -> named.queryForObject(count, args, Long.class));
   }
 }

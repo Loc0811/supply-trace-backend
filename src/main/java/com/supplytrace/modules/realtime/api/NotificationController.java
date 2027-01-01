@@ -19,6 +19,14 @@ import org.springframework.web.bind.annotation.*;
 public class NotificationController {
   private final NotificationService service;
 
+  @GetMapping("/feed")
+  public com.supplytrace.modules.realtime.api.NotificationDtos.Feed feed(
+      @RequestParam(defaultValue = "false") boolean unreadOnly,
+      @RequestParam(defaultValue = "10") int limit,
+      @RequestParam(required = false) String cursor) {
+    return service.feed(unreadOnly, limit, cursor);
+  }
+
   @GetMapping
   public PageResponse<View> list(
       @RequestParam(defaultValue = "false") boolean unreadOnly, Pageable page) {

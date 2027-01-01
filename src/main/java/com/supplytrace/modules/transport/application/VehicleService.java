@@ -7,24 +7,36 @@ import com.supplytrace.modules.transport.domain.Vehicle;
 import com.supplytrace.modules.transport.infrastructure.VehicleRepository;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class VehicleService {
+  private final SearchQueryRepository searches;
   private final VehicleRepository vehicles;
   private final CompanyService companies;
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
 
-  @Transactional(readOnly = true)
-  public PageResponse<View> list(UUID c, Pageable p) {
-    return PageResponse.from(vehicles.findByCompanyId(c, p).map(this::view));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<View> list(UUID c, SearchFilters.Basic filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.asc("plateNumber"), Sort.Order.asc("id")));
+    var spec =
+        new SearchQuery(" from vehicles x", "x", "x.plate_number asc,x.id asc")
+            .and("x.company_id=:scope", "scope", c)
+            .search(filter.q(), null, "x.plate_number")
+            .equal("x.status", filter.status(), "ACTIVE", "MAINTENANCE", "INACTIVE");
+    return PageResponse.from(searches.page(Vehicle.class, spec, page).map(this::view));
   }
 
   @Transactional
