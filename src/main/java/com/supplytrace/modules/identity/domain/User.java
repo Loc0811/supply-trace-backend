@@ -23,6 +23,16 @@ public class User {
   private Instant updatedAt;
   @Version private Long version;
 
+  public void verifyEmail(Instant verifiedAt) {
+    if (emailVerifiedAt == null) emailVerifiedAt = verifiedAt;
+    updatedAt = verifiedAt;
+  }
+
+  public void changePassword(String hash) {
+    passwordHash = hash;
+    updatedAt = Instant.now();
+  }
+
   public User(String email, String hash, String fullName) {
     id = UUID.randomUUID();
     this.email = email;

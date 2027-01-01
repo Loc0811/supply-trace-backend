@@ -47,7 +47,7 @@ public class AuthService {
 
   @Transactional
   public Tokens login(Login input) {
-    var found = users.byEmail(input.email());
+    var found = users.lockByEmail(input.email());
     boolean matches =
         input.password().getBytes(StandardCharsets.UTF_8).length <= 72
             && passwords.matches(
