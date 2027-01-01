@@ -20,6 +20,7 @@ public class IdentityService {
   private final UserRepository users;
   private final PasswordEncoder passwords;
   private final AuditLogService audit;
+  private final AccountTokenService accountTokens;
 
   @Transactional
   public UserView register(Register input) {
@@ -36,6 +37,7 @@ public class IdentityService {
       throw new ConflictException("Email is already registered.");
     }
     audit.record(user.getId(), null, null, "USER_REGISTERED", "USER", user.getId(), Map.of());
+    accountTokens.issueVerificationForNewUser(user);
     return view(user);
   }
 

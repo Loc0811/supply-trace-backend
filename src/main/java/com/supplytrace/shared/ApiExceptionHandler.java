@@ -1,8 +1,12 @@
 package com.supplytrace.shared;
 
+import com.supplytrace.shared.exception.EmailNotVerifiedException;
+import com.supplytrace.shared.exception.TooManyRequestsException;
 import jakarta.validation.ConstraintViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -10,6 +14,20 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+  @ExceptionHandler(EmailNotVerifiedException.class)
+  ProblemDetail emailNotVerified(EmailNotVerifiedException ex) {
+    var problem = domain(ex);
+    problem.setProperty("code", "EMAIL_NOT_VERIFIED");
+    return problem;
+  }
+
+  @ExceptionHandler(TooManyRequestsException.class)
+  ResponseEntity<ProblemDetail> emailCooldown(TooManyRequestsException ex) {
+    return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+        .header(HttpHeaders.RETRY_AFTER, Long.toString(ex.retryAfterSeconds()))
+        .body(domain(ex));
+  }
+
   @ExceptionHandler(com.supplytrace.shared.exception.DomainException.class)
   ProblemDetail domain(com.supplytrace.shared.exception.DomainException ex) {
     var problem = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());

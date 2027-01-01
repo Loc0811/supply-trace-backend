@@ -5,6 +5,8 @@ import com.supplytrace.modules.identity.api.AuthDtos.*;
 import com.supplytrace.modules.identity.domain.*;
 import com.supplytrace.modules.identity.infrastructure.*;
 import com.supplytrace.shared.audit.AuditLogService;
+import com.supplytrace.shared.exception.BusinessRuleException;
+import com.supplytrace.shared.exception.EmailNotVerifiedException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
@@ -55,6 +57,8 @@ public class AuthService {
     if (!matches || found.isEmpty()) throw invalid();
     User user = users.lockById(found.get().getId()).orElseThrow(AuthService::invalid);
     if (user.getStatus() != UserStatus.ACTIVE) throw invalid();
+    if (properties.requireEmailVerification() && user.getEmailVerifiedAt() == null)
+      throw new EmailNotVerifiedException();
     Tokens result = issue(user, UUID.randomUUID());
     audit.record(user.getId(), null, null, "LOGIN", "USER", user.getId(), Map.of());
     return result;
@@ -88,6 +92,30 @@ public class AuthService {
     audit.record(userId, null, null, "SESSION_ROTATED", "AUTH_SESSION", next.getId(), Map.of());
     return new Tokens(
         tokens.access(user, next.getId()), raw, "Bearer", properties.accessTtl().toSeconds());
+  }
+
+  @Transactional
+  public void changePassword(ChangePassword input) {
+    UUID userId = actors.current().userId();
+    User user = users.lockById(userId).orElseThrow(AuthService::invalid);
+    if (user.getStatus() != UserStatus.ACTIVE) throw invalid();
+    String current = input.currentPassword(), next = input.newPassword();
+    if (current == null
+        || current.getBytes(StandardCharsets.UTF_8).length > 72
+        || !passwords.matches(current, user.getPasswordHash()))
+      throw new BusinessRuleException("Current password is incorrect.");
+    if (next == null
+        || next.length() < 12
+        || next.length() > 72
+        || next.getBytes(StandardCharsets.UTF_8).length > 72)
+      throw new BusinessRuleException(
+          "Password must be 12–72 characters and at most 72 UTF-8 bytes.");
+    if (passwords.matches(next, user.getPasswordHash()))
+      throw new BusinessRuleException("New password must differ from the current password.");
+    user.changePassword(passwords.encode(next));
+    sessions.revokeAllWithReason(userId, "PASSWORD_CHANGED");
+    revocations.user(userId);
+    audit.record(userId, null, null, "PASSWORD_CHANGED", "USER", userId, Map.of());
   }
 
   @Transactional

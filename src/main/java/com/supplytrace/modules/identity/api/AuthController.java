@@ -20,10 +20,16 @@ public class AuthController {
   private final com.supplytrace.modules.identity.application.AccountTokenService accountTokens;
 
   @PostMapping("/verify-email/request")
-  @PreAuthorize("isAuthenticated()")
+  @io.swagger.v3.oas.annotations.security.SecurityRequirements
   @ResponseStatus(HttpStatus.ACCEPTED)
-  public void requestVerification() {
-    accountTokens.requestVerification();
+  public void requestVerification(@Valid @RequestBody EmailRequest input) {
+    accountTokens.requestVerification(input.email());
+  }
+
+  @PostMapping("/verify-email/preview")
+  @io.swagger.v3.oas.annotations.security.SecurityRequirements
+  public TokenPreview previewVerification(@Valid @RequestBody AccountToken input) {
+    return new TokenPreview(accountTokens.previewVerification(input.token()));
   }
 
   @PostMapping("/verify-email/confirm")
@@ -38,10 +44,23 @@ public class AuthController {
     accountTokens.requestReset(input.email());
   }
 
+  @PostMapping("/password-reset/preview")
+  @io.swagger.v3.oas.annotations.security.SecurityRequirements
+  public TokenPreview previewReset(@Valid @RequestBody AccountToken input) {
+    return new TokenPreview(accountTokens.previewReset(input.token()));
+  }
+
   @PostMapping("/password-reset/confirm")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void confirmReset(@Valid @RequestBody PasswordResetConfirm input) {
     accountTokens.confirmReset(input.token(), input.newPassword());
+  }
+
+  @PostMapping("/change-password")
+  @PreAuthorize("isAuthenticated()")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void changePassword(@Valid @RequestBody ChangePassword input) {
+    auth.changePassword(input);
   }
 
   @io.swagger.v3.oas.annotations.security.SecurityRequirements

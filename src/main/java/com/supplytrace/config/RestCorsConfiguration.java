@@ -15,7 +15,7 @@ public class RestCorsConfiguration {
     cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
     cors.setAllowedHeaders(
         List.of("Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-ID"));
-    cors.setExposedHeaders(List.of("Location", "X-Correlation-ID"));
+    cors.setExposedHeaders(List.of("Location", "X-Correlation-ID", "Retry-After"));
     cors.setAllowCredentials(false);
     cors.setMaxAge(3600L);
     var source = new UrlBasedCorsConfigurationSource();

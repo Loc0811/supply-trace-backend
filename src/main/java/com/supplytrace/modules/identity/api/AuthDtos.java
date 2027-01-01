@@ -33,7 +33,18 @@ public final class AuthDtos {
 
   public record AccountToken(@NotBlank @Size(max = 200) String token) {}
 
+  public record TokenPreview(String email) {}
+
   public record PasswordResetRequest(@NotBlank @Email @Size(max = 254) String email) {}
+
+  public record EmailRequest(@NotBlank @Email @Size(max = 254) String email) {
+    public EmailRequest {
+      if (email != null) email = email.trim().toLowerCase(Locale.ROOT);
+    }
+  }
+
+  // Password policy errors are business-rule failures (422), validated in AuthService.
+  public record ChangePassword(@NotNull String currentPassword, @NotNull String newPassword) {}
 
   public record PasswordResetConfirm(
       @NotBlank @Size(max = 200) String token,
