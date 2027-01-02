@@ -26,6 +26,23 @@ public class RoleOperationsRepository {
             role));
   }
 
+  public Set<String> effectiveOwnerCompanyPermissions(UUID company) {
+    return new LinkedHashSet<>(
+        jdbc.queryForList(
+            """
+            select p.code from permissions p
+            where p.scope='COMPANY' and p.is_active
+              and (not exists(select 1 from permission_bundle_permissions bp where bp.permission_code=p.code)
+                or exists(select 1 from permission_bundle_permissions bp
+                  join company_bundles cb on cb.bundle_id=bp.bundle_id
+                  join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+                  where bp.permission_code=p.code and cb.company_id=? and cb.disabled_at is null))
+            order by p.code
+            """,
+            String.class,
+            company));
+  }
+
   public void permissions(boolean company, UUID role, Set<String> codes) {
     String table = prefix(company) + "_role_permissions";
     jdbc.update("delete from " + table + " where role_id=?", role);
@@ -75,6 +92,10 @@ public class RoleOperationsRepository {
                       .add(r.getString("permission_code")),
           roles.stream().map(View::id).toArray());
     }
+    Set<String> ownerPerms =
+        company && roles.stream().anyMatch(View::systemDefault)
+            ? effectiveOwnerCompanyPermissions(scope)
+            : Set.of();
     return Pageables.response(
         roles.stream()
             .map(
@@ -84,7 +105,9 @@ public class RoleOperationsRepository {
                         r.name(),
                         r.status(),
                         r.systemDefault(),
-                        rights.getOrDefault(r.id(), Set.of())))
+                        company && r.systemDefault()
+                            ? ownerPerms
+                            : rights.getOrDefault(r.id(), Set.of())))
             .toList(),
         page,
         () ->

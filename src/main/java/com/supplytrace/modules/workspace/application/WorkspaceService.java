@@ -4,6 +4,7 @@ import com.supplytrace.modules.access.application.AuthorizationService;
 import com.supplytrace.modules.access.application.PermissionCatalogService;
 import com.supplytrace.modules.company.application.CompanyService;
 import com.supplytrace.modules.identity.application.CurrentActorProvider;
+import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.modules.workspace.api.WorkspaceDtos.*;
 import com.supplytrace.modules.workspace.domain.*;
 import com.supplytrace.modules.workspace.infrastructure.*;
@@ -11,6 +12,7 @@ import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
 import com.supplytrace.shared.web.PageResponse;
+import java.time.Duration;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
@@ -28,6 +30,7 @@ public class WorkspaceService {
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
   private final OutboxService outbox;
+  private final StorageService storage;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
   @Transactional
@@ -107,8 +110,18 @@ public class WorkspaceService {
     var company = operations.company(workspace, participation);
     if (!"ACTIVE".equals(company.get("status")))
       throw new BusinessRuleException("Company must be active in this workspace.");
-    for (String code : codes) permissions.requireValid(code, "WORKSPACE");
-    if (w.getOwnerCompanyId().equals(company.get("company_id"))
+    UUID targetCompanyId = (UUID) company.get("company_id");
+    if (!w.getOwnerCompanyId().equals(targetCompanyId)
+        && codes.contains("WORKSPACE:settings.manage"))
+      throw new BusinessRuleException(
+          "Workspace settings permission is reserved for the workspace owner company.");
+    for (String code : codes) {
+      permissions.requireValid(code, "WORKSPACE");
+      if (!authz.companyHasBundleForPermission(targetCompanyId, code))
+        throw new BusinessRuleException(
+            "Target company does not have the required active bundle for permission: " + code);
+    }
+    if (w.getOwnerCompanyId().equals(targetCompanyId)
         && !codes.contains("WORKSPACE:settings.manage"))
       throw new BusinessRuleException("Owner company must retain workspace settings permission.");
     operations.ceiling(participation, codes, actors.current().userId());
@@ -176,7 +189,9 @@ public class WorkspaceService {
 
   @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> list(String q, String relation, Pageable page) {
-    return operations.list(authz.company().companyId(), q, relation, page);
+    var c = authz.company();
+    boolean canManagePeople = authz.canCompany(c.companyId(), "COMPANY:workspace.join");
+    return operations.list(c.companyId(), c.membershipId(), canManagePeople, q, relation, page);
   }
 
   @Transactional(readOnly = true, timeout = 5)
@@ -197,8 +212,13 @@ public class WorkspaceService {
 
   @Transactional(readOnly = true, timeout = 5)
   public List<String> myPermissions(UUID workspace) {
+    UUID companyId = authz.company().companyId();
     UUID participation = authz.participation(workspace);
-    return operations.permissions(participation);
+    boolean isOwner = ownerCompany(workspace).equals(companyId);
+    return operations.permissions(participation).stream()
+        .filter(code -> !"WORKSPACE:settings.manage".equals(code) || isOwner)
+        .filter(code -> authz.companyHasBundleForPermission(companyId, code))
+        .toList();
   }
 
   @Transactional(readOnly = true, timeout = 5)
@@ -209,7 +229,30 @@ public class WorkspaceService {
   @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> members(
       UUID id, String q, String status, Pageable page) {
-    return operations.members(authz.participation(id), q, status, page);
+    var result = operations.members(authz.participation(id), q, status, page);
+    var ids =
+        result.content().stream()
+            .map(row -> (UUID) row.get("avatar_file_id"))
+            .filter(Objects::nonNull)
+            .toList();
+    var urls = storage.presignInlineImages(ids, Duration.ofMinutes(30));
+    var content =
+        result.content().stream()
+            .map(
+                row -> {
+                  Map<String, Object> copy = new LinkedHashMap<>(row);
+                  UUID fileId = (UUID) row.get("avatar_file_id");
+                  copy.put("avatar_url", fileId == null ? null : urls.get(fileId));
+                  return copy;
+                })
+            .toList();
+    return new PageResponse<>(
+        content,
+        result.page(),
+        result.size(),
+        result.totalElements(),
+        result.totalPages(),
+        result.totalCapped());
   }
 
   @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)

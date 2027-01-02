@@ -62,7 +62,7 @@ public class WorkspaceController {
   }
 
   @PatchMapping("/{workspaceId}")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   public View update(@PathVariable UUID workspaceId, @Valid @RequestBody Update input) {
     return workspaces.update(workspaceId, input);
   }
@@ -75,27 +75,27 @@ public class WorkspaceController {
   }
 
   @GetMapping("/{workspaceId}/join-requests")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   public PageResponse<Map<String, Object>> requests(@PathVariable UUID workspaceId, Pageable page) {
     return workspaces.requests(workspaceId, page);
   }
 
   @PostMapping("/{workspaceId}/join-requests/{requestId}/approve")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void approve(@PathVariable UUID workspaceId, @PathVariable UUID requestId) {
     workspaces.review(workspaceId, requestId, true);
   }
 
   @PostMapping("/{workspaceId}/join-requests/{requestId}/reject")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void reject(@PathVariable UUID workspaceId, @PathVariable UUID requestId) {
     workspaces.review(workspaceId, requestId, false);
   }
 
   @GetMapping("/{workspaceId}/companies")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   public PageResponse<Map<String, Object>> companies(
       @PathVariable UUID workspaceId,
       @RequestParam(required = false) String q,
@@ -105,7 +105,7 @@ public class WorkspaceController {
   }
 
   @PutMapping("/{workspaceId}/companies/{workspaceCompanyId}/permissions")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void ceiling(
       @PathVariable UUID workspaceId,
@@ -115,14 +115,14 @@ public class WorkspaceController {
   }
 
   @PostMapping("/{workspaceId}/companies/{workspaceCompanyId}/suspend")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void suspend(@PathVariable UUID workspaceId, @PathVariable UUID workspaceCompanyId) {
     workspaces.companyStatus(workspaceId, workspaceCompanyId, false);
   }
 
   @PostMapping("/{workspaceId}/companies/{workspaceCompanyId}/remove")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void remove(@PathVariable UUID workspaceId, @PathVariable UUID workspaceCompanyId) {
     workspaces.companyStatus(workspaceId, workspaceCompanyId, true);
@@ -159,7 +159,7 @@ public class WorkspaceController {
   }
 
   @PostMapping("/{workspaceId}/companies/{workspaceCompanyId}/reactivate")
-  @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:settings.manage')")
+  @PreAuthorize("@authz.canManageWorkspaceSettings(#workspaceId)")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void reactivate(@PathVariable UUID workspaceId, @PathVariable UUID workspaceCompanyId) {
     workspaces.reactivate(workspaceId, workspaceCompanyId);

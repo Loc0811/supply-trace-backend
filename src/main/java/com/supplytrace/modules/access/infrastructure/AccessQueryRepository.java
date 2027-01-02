@@ -62,6 +62,7 @@ public class AccessQueryRepository {
         join workspace_company_permissions ceiling on ceiling.workspace_company_id=wc.id and ceiling.permission_code=rp.permission_code
         join permissions p on p.code=rp.permission_code and p.scope='WORKSPACE' and p.is_active
         where u.id=? and u.status='ACTIVE' and w.id=? and p.code=?
+        and (p.code<>'WORKSPACE:settings.manage' or c.id=w.owner_company_id)
         and exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
           join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
           where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null))
@@ -69,6 +70,102 @@ public class AccessQueryRepository {
         user,
         workspace,
         code);
+  }
+
+  public boolean workspaceOwner(UUID user, UUID workspace, String code) {
+    return yes(
+        """
+        select exists(select 1 from users u
+        join company_memberships cm on cm.user_id=u.id and cm.status='ACTIVE' and cm.left_at is null
+        join companies c on c.id=cm.company_id and c.status='ACTIVE'
+        join workspace_companies wc on wc.company_id=c.id and wc.status='ACTIVE' and wc.left_at is null
+        join workspaces w on w.id=wc.workspace_id and w.status='ACTIVE'
+        join workspace_memberships wm on wm.workspace_company_id=wc.id and wm.company_membership_id=cm.id and wm.status='ACTIVE'
+        join workspace_member_roles mr on mr.workspace_membership_id=wm.id and mr.workspace_company_id=wc.id
+        join workspace_roles r on r.id=mr.role_id and r.workspace_company_id=wc.id and r.status='ACTIVE'
+        join workspace_role_permissions rp on rp.role_id=r.id
+        join workspace_company_permissions ceiling on ceiling.workspace_company_id=wc.id and ceiling.permission_code=rp.permission_code
+        join permissions p on p.code=rp.permission_code and p.scope='WORKSPACE' and p.is_active
+        where u.id=? and u.status='ACTIVE' and w.id=? and p.code=? and c.id=w.owner_company_id
+        and exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
+          join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+          where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null))
+        """,
+        user,
+        workspace,
+        code);
+  }
+
+  public boolean companyHasBundleForPermission(UUID company, String code) {
+    return yes(
+        """
+        select exists(
+          select 1 from permissions p
+          where p.code=? and p.is_active
+            and (not exists(select 1 from permission_bundle_permissions bp where bp.permission_code=p.code)
+              or exists(select 1 from permission_bundle_permissions bp
+                join company_bundles cb on cb.bundle_id=bp.bundle_id
+                join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+                where bp.permission_code=p.code and cb.company_id=? and cb.disabled_at is null))
+        )
+        """,
+        code,
+        company);
+  }
+
+  public List<String> companyPermissions(UUID user, UUID company) {
+    return jdbc.queryForList(
+        """
+        select distinct p.code from users u
+        join company_memberships m on m.user_id=u.id and m.status='ACTIVE' and m.left_at is null
+        join companies c on c.id=m.company_id and c.status='ACTIVE'
+        join permissions p on p.scope='COMPANY' and p.is_active
+        where u.id=? and u.status='ACTIVE' and c.id=?
+        and (not exists(select 1 from permission_bundle_permissions bp where bp.permission_code=p.code)
+          or exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
+            join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+            where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null))
+        and (c.owner_user_id=u.id or exists(select 1 from company_member_roles mr
+          join company_roles r on r.id=mr.role_id and r.company_id=c.id and r.status='ACTIVE'
+          join company_role_permissions rp on rp.role_id=r.id and rp.permission_code=p.code
+          where mr.membership_id=m.id and mr.company_id=c.id))
+        order by p.code
+        """,
+        String.class,
+        user,
+        company);
+  }
+
+  public Map<UUID, List<String>> workspacePermissionsByWorkspace(UUID user, UUID company) {
+    Map<UUID, List<String>> result = new HashMap<>();
+    jdbc.query(
+        """
+        select distinct w.id as workspace_id, p.code from users u
+        join company_memberships cm on cm.user_id=u.id and cm.status='ACTIVE' and cm.left_at is null
+        join companies c on c.id=cm.company_id and c.status='ACTIVE'
+        join workspace_companies wc on wc.company_id=c.id and wc.status='ACTIVE' and wc.left_at is null
+        join workspaces w on w.id=wc.workspace_id and w.status='ACTIVE'
+        join workspace_memberships wm on wm.workspace_company_id=wc.id and wm.company_membership_id=cm.id and wm.status='ACTIVE'
+        join workspace_member_roles mr on mr.workspace_membership_id=wm.id and mr.workspace_company_id=wc.id
+        join workspace_roles r on r.id=mr.role_id and r.workspace_company_id=wc.id and r.status='ACTIVE'
+        join workspace_role_permissions rp on rp.role_id=r.id
+        join workspace_company_permissions ceiling on ceiling.workspace_company_id=wc.id and ceiling.permission_code=rp.permission_code
+        join permissions p on p.code=rp.permission_code and p.scope='WORKSPACE' and p.is_active
+        where u.id=? and u.status='ACTIVE' and c.id=?
+        and (p.code<>'WORKSPACE:settings.manage' or c.id=w.owner_company_id)
+        and exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
+          join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
+          where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null)
+        order by w.id, p.code
+        """,
+        (org.springframework.jdbc.core.RowCallbackHandler)
+            rs ->
+                result
+                    .computeIfAbsent(rs.getObject("workspace_id", UUID.class), k -> new ArrayList<>())
+                    .add(rs.getString("code")),
+        user,
+        company);
+    return result;
   }
 
   public Optional<CompanyActor> currentCompany(UUID user) {
@@ -135,12 +232,24 @@ public class AccessQueryRepository {
         company);
   }
 
-  public List<Map<String, Object>> workspaceSummary(UUID company) {
+  public List<Map<String, Object>> workspaceSummary(
+      UUID user, UUID company, boolean canManagePeople) {
     return jdbc.queryForList(
-        "select w.id,w.name,wc.id workspace_company_id from workspaces w join workspace_companies"
-            + " wc on wc.workspace_id=w.id where wc.company_id=? and wc.status='ACTIVE' and"
-            + " wc.left_at is null and w.status='ACTIVE' order by w.created_at",
-        company);
+        """
+        select w.id,w.name,wc.id workspace_company_id
+        from workspaces w
+        join workspace_companies wc on wc.workspace_id=w.id
+        where wc.company_id=? and wc.status='ACTIVE' and wc.left_at is null and w.status='ACTIVE'
+        and (? or exists(
+          select 1 from workspace_memberships wm
+          join company_memberships cm on cm.id=wm.company_membership_id
+          where wm.workspace_company_id=wc.id and cm.user_id=? and cm.company_id=wc.company_id
+            and cm.status='ACTIVE' and cm.left_at is null and wm.status='ACTIVE'))
+        order by w.created_at
+        """,
+        company,
+        canManagePeople,
+        user);
   }
 
   public boolean validPermission(String code, String scope) {
@@ -264,6 +373,7 @@ select distinct u.id from users u
         join workspace_company_permissions ceiling on ceiling.workspace_company_id=wc.id and ceiling.permission_code=rp.permission_code
         join permissions p on p.code=rp.permission_code and p.scope='WORKSPACE' and p.is_active
         where u.status='ACTIVE' and w.id=? and p.code=?
+        and (p.code<>'WORKSPACE:settings.manage' or c.id=w.owner_company_id)
         and exists(select 1 from permission_bundle_permissions bp join company_bundles cb on cb.bundle_id=bp.bundle_id
           join permission_bundles b on b.id=cb.bundle_id and b.status='ACTIVE'
           where bp.permission_code=p.code and cb.company_id=c.id and cb.disabled_at is null) and (not ? or c.id=w.owner_company_id)
@@ -286,7 +396,17 @@ select distinct u.id from users u
         join companies c on c.id=cm.company_id and c.status='ACTIVE'
         join workspace_companies wc on wc.company_id=c.id and wc.status='ACTIVE' and wc.left_at is null
         join workspaces w on w.id=wc.workspace_id and w.status='ACTIVE'
-        where u.id=? and u.status='ACTIVE' and w.id=?)
+        where u.id=? and u.status='ACTIVE' and w.id=?
+        and (
+          exists(select 1 from workspace_memberships wm
+            where wm.workspace_company_id=wc.id and wm.company_membership_id=cm.id and wm.status='ACTIVE')
+          or exists(select 1 from permissions p
+            where p.code='COMPANY:workspace.join' and p.scope='COMPANY' and p.is_active
+              and (c.owner_user_id=u.id or exists(select 1 from company_member_roles mr
+                join company_roles r on r.id=mr.role_id and r.company_id=c.id and r.status='ACTIVE'
+                join company_role_permissions rp on rp.role_id=r.id and rp.permission_code=p.code
+                where mr.membership_id=cm.id and mr.company_id=c.id)))
+        ))
         """,
         user,
         workspace);

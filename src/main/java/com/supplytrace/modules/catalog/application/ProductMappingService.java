@@ -82,7 +82,11 @@ public class ProductMappingService {
     UUID company = authz.company().companyId();
     return PageResponse.from(
         mappings.visible(
-            workspace, company, workspaces.ownerCompany(workspace).equals(company), page));
+            workspace,
+            company,
+            workspaces.ownerCompany(workspace).equals(company)
+                || authz.canWorkspace(workspace, "WORKSPACE:mapping.approve"),
+            page));
   }
 
   @Transactional

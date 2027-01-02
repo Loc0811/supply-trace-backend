@@ -32,6 +32,7 @@ public class ReceivingService {
   private final StorageService storage;
   private final CatalogService catalog;
   private final CurrentActorProvider actors;
+  private final com.supplytrace.modules.access.application.AuthorizationService authz;
   private final AuditLogService audit;
   private final OutboxService outbox;
 
@@ -42,9 +43,10 @@ public class ReceivingService {
     var c = transport.lock(workspace, batch);
     if (receipts.existsByBatchId(batch))
       throw new ConflictException("Batch has already been received.");
+    UUID actorCompany = authz.company().companyId();
     for (UUID file : new TreeSet<>(in.podFileIds()))
       try {
-        storage.requireAvailableFile(file, c.workspaceOwnerCompanyId(), "image/");
+        storage.requireAvailableFile(file, actorCompany, "image/");
       } catch (ResourceNotFoundException | BusinessRuleException ex) {
         throw new BusinessRuleException(
             "Every POD file must be an available recipient-owned image.");
@@ -79,7 +81,7 @@ public class ReceivingService {
     transport.finish(c, in.receivedQuantity());
     audit.record(
         actors.current().userId(),
-        c.workspaceOwnerCompanyId(),
+        actorCompany,
         workspace,
         "GOODS_RECEIVED",
         "GOODS_RECEIPT",

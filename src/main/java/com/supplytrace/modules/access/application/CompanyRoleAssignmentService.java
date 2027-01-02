@@ -28,6 +28,7 @@ public class CompanyRoleAssignmentService {
   private final AccessQueryRepository queries;
   private final AuthorizationService authz;
   private final AuditLogService audit;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
   public void assign(UUID company, UUID membership, Set<UUID> roleIds, UUID actor) {
     authz.require(authz.canCompany(company, "COMPANY:role.manage"));
@@ -43,6 +44,9 @@ public class CompanyRoleAssignmentService {
       if (role.getStatus() != RoleStatus.ACTIVE)
         throw new BusinessRuleException("Cannot assign an inactive role.");
       validatePermissions(company, operations.permissions(true, roleId));
+      if (!owner && role.isSystemDefault())
+        throw new BusinessRuleException(
+            "Default Company Owner role can only be assigned to the company owner.");
       if (role.isSystemDefault()) retainsOwner = true;
     }
     if (owner && !retainsOwner)
@@ -50,6 +54,7 @@ public class CompanyRoleAssignmentService {
     operations.assign(true, company, membership, roleIds, actor);
     audit.record(
         actor, company, null, "MEMBER_ROLES_CHANGED", "COMPANY_ROLE", membership, Map.of());
+    revocations.changed();
   }
 
   public void validatePermissions(UUID company, Set<String> codes) {

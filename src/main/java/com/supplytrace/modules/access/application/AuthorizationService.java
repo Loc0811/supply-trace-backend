@@ -40,6 +40,14 @@ public class AuthorizationService {
     return queries.workspace(actors.current().userId(), workspace, code);
   }
 
+  public boolean canManageWorkspaceSettings(UUID workspace) {
+    return queries.workspaceOwner(actors.current().userId(), workspace, "WORKSPACE:settings.manage");
+  }
+
+  public boolean companyHasBundleForPermission(UUID company, String code) {
+    return queries.companyHasBundleForPermission(company, code);
+  }
+
   public boolean isCompanyMember(UUID company) {
     return queries.member(actors.current().userId(), company);
   }

@@ -271,7 +271,7 @@ public class WorkspaceOperationsRepository {
   }
 
   public PageResponse<Map<String, Object>> list(
-      UUID company, String q, String relation, Pageable page) {
+      UUID company, UUID membership, boolean canManagePeople, String q, String relation, Pageable page) {
     Pageables.allowed(relation, "relation", "owned", "partner");
     var args = new HashMap<String, Object>();
     args.put("company", company);
@@ -281,6 +281,12 @@ public class WorkspaceOperationsRepository {
     String where =
         " where wc.company_id=:company and wc.status='ACTIVE' and wc.left_at is null and"
             + " w.status='ACTIVE'";
+    if (!canManagePeople) {
+      args.put("membership", membership);
+      where +=
+          " and exists(select 1 from workspace_memberships wm where wm.workspace_company_id=wc.id"
+              + " and wm.company_membership_id=:membership and wm.status='ACTIVE')";
+    }
     if ("owned".equals(relation)) where += " and w.owner_company_id=:company";
     if ("partner".equals(relation)) where += " and w.owner_company_id<>:company";
     String search = Pageables.normalizeSearch(q);
@@ -445,7 +451,7 @@ select w.id,w.name,w.description,w.owner_company_id,c.name as owner_company_name
     }
     var members =
         namedPage(
-            "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,wm.status"
+            "select wm.id,wm.company_membership_id,cm.user_id,u.full_name,u.avatar_file_id,wm.status"
                 + tables
                 + where
                 + " order by wm.assigned_at,wm.id",
