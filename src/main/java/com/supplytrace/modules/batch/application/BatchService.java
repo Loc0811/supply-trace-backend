@@ -104,9 +104,14 @@ public class BatchService {
   }
 
   private PageResponse<View> page(Page<Batch> rows) {
-    var links =
-        operations.certificatesByBatches(rows.getContent().stream().map(Batch::getId).toList());
-    return PageResponse.from(rows.map(b -> view(b, links.getOrDefault(b.getId(), List.of()))));
+    var content = rows.getContent();
+    var links = operations.certificatesByBatches(content.stream().map(Batch::getId).toList());
+    var shipping =
+        operations.shippingResponsibilitiesByOrders(
+            content.stream().map(Batch::getOrderId).distinct().toList());
+    return PageResponse.from(
+        rows.map(
+            b -> view(b, links.getOrDefault(b.getId(), List.of()), shipping.get(b.getOrderId()))));
   }
 
   @Transactional(readOnly = true)
@@ -182,10 +187,11 @@ public class BatchService {
   }
 
   private View view(Batch b) {
-    return view(b, operations.certificates(b.getId()));
+    return view(
+        b, operations.certificates(b.getId()), operations.shippingResponsibility(b.getOrderId()));
   }
 
-  private View view(Batch b, List<UUID> certificates) {
+  private View view(Batch b, List<UUID> certificates, String shippingResponsibility) {
     return new View(
         b.getId(),
         b.getOrderId(),
@@ -200,7 +206,8 @@ public class BatchService {
         b.getReadyAt(),
         b.getCancelledAt(),
         b.getVersion(),
-        certificates);
+        certificates,
+        shippingResponsibility);
   }
 
   private void state(Batch b, String status) {

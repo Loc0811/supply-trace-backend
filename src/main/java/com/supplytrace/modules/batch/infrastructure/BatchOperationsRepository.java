@@ -43,6 +43,30 @@ public class BatchOperationsRepository {
     return result;
   }
 
+  public String shippingResponsibility(UUID orderId) {
+    var rows =
+        jdbc.query(
+            "select shipping_responsibility from supply_orders where id=?",
+            (r, n) -> r.getString(1),
+            orderId);
+    return rows.isEmpty() ? null : rows.get(0);
+  }
+
+  public Map<UUID, String> shippingResponsibilitiesByOrders(Collection<UUID> orderIds) {
+    if (orderIds.isEmpty()) return Collections.emptyMap();
+    String placeholders = String.join(",", Collections.nCopies(orderIds.size(), "?"));
+    var rows =
+        jdbc.queryForList(
+            "select id,shipping_responsibility from supply_orders where id in ("
+                + placeholders
+                + ")",
+            orderIds.toArray());
+    Map<UUID, String> result = new HashMap<>();
+    for (var row : rows)
+      result.put((UUID) row.get("id"), (String) row.get("shipping_responsibility"));
+    return result;
+  }
+
   public void replaceCertificates(UUID batch, Set<UUID> revisions, UUID actor) {
     jdbc.update("delete from batch_certificates where batch_id=?", batch);
     for (UUID revision : new TreeSet<>(revisions))

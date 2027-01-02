@@ -28,5 +28,6 @@ public final class BatchDtos {
       Instant readyAt,
       Instant cancelledAt,
       long version,
-      List<UUID> certificateRevisionIds) {}
+      List<UUID> certificateRevisionIds,
+      String shippingResponsibility) {}
 }
