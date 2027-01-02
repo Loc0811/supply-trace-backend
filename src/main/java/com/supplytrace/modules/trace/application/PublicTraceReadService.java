@@ -126,6 +126,31 @@ public class PublicTraceReadService {
     }
   }
 
+  public StorageService.ImageContent productImage(String token) {
+    if (token == null || !token.matches("[A-Za-z0-9_-]{32,100}")) throw missing();
+    boolean acquired = false;
+    try {
+      acquired = permits.tryAcquire(200, TimeUnit.MILLISECONDS);
+      if (!acquired)
+        throw new DomainException(
+            HttpStatus.SERVICE_UNAVAILABLE, "Trace service is busy; retry shortly.");
+      var gate = queries.gate(token).orElseThrow(this::missing);
+      UUID fileId =
+          queries
+              .productImageFileId(gate.batchId())
+              .orElseThrow(
+                  () ->
+                      new ResourceNotFoundException(
+                          "Product image was not found in this public trace."));
+      return storage.readVerifiedImage(fileId);
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Trace service is busy.");
+    } finally {
+      if (acquired) permits.release();
+    }
+  }
+
   public void requirePublished(String token) {
     if (token == null || !token.matches("[A-Za-z0-9_-]{32,100}")) throw missing();
     if (cache.contains(token)) return;

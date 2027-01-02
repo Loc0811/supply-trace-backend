@@ -1,5 +1,6 @@
 package com.supplytrace.modules.identity.api;
 
+import com.supplytrace.modules.identity.domain.UserGender;
 import jakarta.validation.constraints.*;
 import java.time.Instant;
 import java.util.*;
@@ -29,7 +30,24 @@ public final class AuthDtos {
   public record Logout(boolean allDevices) {}
 
   public record UserView(
-      UUID id, String email, String fullName, String status, Instant emailVerifiedAt) {}
+      UUID id,
+      String email,
+      String fullName,
+      String status,
+      Instant emailVerifiedAt,
+      String phone,
+      String gender,
+      UUID avatarFileId,
+      String avatarUrl) {}
+
+  public record UpdateProfile(
+      @Size(min = 1, max = 200) String fullName,
+      @Size(max = 30) String phone,
+      UserGender gender,
+      UUID avatarFileId,
+      Boolean clearPhone,
+      Boolean clearGender,
+      Boolean clearAvatar) {}
 
   public record AccountToken(@NotBlank @Size(max = 200) String token) {}
 

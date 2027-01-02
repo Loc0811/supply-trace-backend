@@ -19,7 +19,9 @@ public class TraceCacheInvalidationService {
           "COMPANY_RENAMED",
           "WORKSPACE_RENAMED",
           "SUPPLIER_PRODUCT_RENAMED",
+          "SUPPLIER_PRODUCT_IMAGE_CHANGED",
           "WORKSPACE_PRODUCT_RENAMED",
+          "WORKSPACE_PRODUCT_IMAGE_CHANGED",
           "CERTIFICATE_REVOKED");
 
   @Transactional

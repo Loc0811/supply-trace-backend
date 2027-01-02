@@ -22,9 +22,9 @@ public class TraceInvalidationQueries {
                   + " jsonb_build_object('distributorCompanyId',cast(:id as text)))";
           case "WORKSPACE_RENAMED" ->
               "p.history_snapshot @> jsonb_build_object('workspaceId',cast(:id as text))";
-          case "SUPPLIER_PRODUCT_RENAMED" ->
+          case "SUPPLIER_PRODUCT_RENAMED", "SUPPLIER_PRODUCT_IMAGE_CHANGED" ->
               "p.history_snapshot @> jsonb_build_object('supplierProductId',cast(:id as text))";
-          case "WORKSPACE_PRODUCT_RENAMED" ->
+          case "WORKSPACE_PRODUCT_RENAMED", "WORKSPACE_PRODUCT_IMAGE_CHANGED" ->
               "p.history_snapshot @> jsonb_build_object('workspaceProductId',cast(:id as text))";
           case "CERTIFICATE_REVOKED" ->
               "(p.history_snapshot @>"

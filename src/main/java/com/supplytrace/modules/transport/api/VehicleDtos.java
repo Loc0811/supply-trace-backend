@@ -9,13 +9,22 @@ public final class VehicleDtos {
 
   public record Create(
       @NotBlank @Size(max = 30) String plateNumber,
-      @DecimalMin("0.001") @Digits(integer = 15, fraction = 3) BigDecimal capacityKg) {}
+      @DecimalMin("0.001") @Digits(integer = 15, fraction = 3) BigDecimal capacityKg,
+      UUID imageFileId) {}
 
   public record Update(
       @Size(min = 1, max = 30) String plateNumber,
       @DecimalMin("0.001") @Digits(integer = 15, fraction = 3) BigDecimal capacityKg,
-      @Pattern(regexp = "ACTIVE|INACTIVE|MAINTENANCE") String status) {}
+      @Pattern(regexp = "ACTIVE|INACTIVE|MAINTENANCE") String status,
+      UUID imageFileId,
+      Boolean clearImage) {}
 
   public record View(
-      UUID id, UUID companyId, String plateNumber, BigDecimal capacityKg, String status) {}
+      UUID id,
+      UUID companyId,
+      String plateNumber,
+      BigDecimal capacityKg,
+      String status,
+      UUID imageFileId,
+      String imageUrl) {}
 }

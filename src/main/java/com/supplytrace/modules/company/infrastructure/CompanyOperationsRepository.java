@@ -275,7 +275,7 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
   public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
     var members =
         page(
-            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name from"
+            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name,u.avatar_file_id from"
                 + " company_memberships m join users u on u.id=m.user_id where m.company_id=? order"
                 + " by m.joined_at,m.id",
             "select count(*) from company_memberships where company_id=?",

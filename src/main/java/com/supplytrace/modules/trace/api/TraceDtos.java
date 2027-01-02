@@ -59,7 +59,8 @@ public final class TraceDtos {
       String distributorCompanyName,
       String workspaceName,
       String supplierProductName,
-      String workspaceProductName) {}
+      String workspaceProductName,
+      boolean hasProductImage) {}
 
   public record PublicView(
       String token, int revisionNumber, Instant publishedAt, Names names, History history) {}

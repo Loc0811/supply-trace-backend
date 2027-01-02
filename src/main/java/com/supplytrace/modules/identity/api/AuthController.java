@@ -94,4 +94,10 @@ public class AuthController {
     result.put("user", auth.me());
     return result;
   }
+
+  @PatchMapping("/me")
+  @PreAuthorize("isAuthenticated()")
+  public UserView updateProfile(@Valid @RequestBody UpdateProfile input) {
+    return auth.updateProfile(input);
+  }
 }

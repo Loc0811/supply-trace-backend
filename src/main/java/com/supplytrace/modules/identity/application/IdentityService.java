@@ -50,11 +50,19 @@ public class IdentityService {
   }
 
   public static UserView view(User user) {
+    return view(user, null);
+  }
+
+  public static UserView view(User user, String avatarUrl) {
     return new UserView(
         user.getId(),
         user.getEmail(),
         user.getFullName(),
         user.getStatus().name(),
-        user.getEmailVerifiedAt());
+        user.getEmailVerifiedAt(),
+        user.getPhone(),
+        user.getGender() == null ? null : user.getGender().name(),
+        user.getAvatarFileId(),
+        avatarUrl);
   }
 }

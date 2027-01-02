@@ -71,12 +71,58 @@ public class StorageService {
   }
 
   @Transactional
+  public Upload presignPersonalImage(UploadRequest input) {
+    String mime = input.contentType().toLowerCase(Locale.ROOT);
+    if (!Set.of("image/jpeg", "image/png", "image/webp").contains(mime)
+        || input.sizeBytes() > 5 * 1024 * 1024L)
+      throw new BusinessRuleException("Only JPEG/PNG/WEBP images up to 5 MB are allowed.");
+    String name = input.filename().replaceAll("[^\\p{L}\\p{N}._-]", "_");
+    if (name.isBlank()) name = "upload";
+    UUID userId = actors.current().userId();
+    var f = files.saveAndFlush(new FileObject(null, name, mime, input.sizeBytes(), userId));
+    var req =
+        PutObjectRequest.builder()
+            .bucket(bucket)
+            .key(f.getObjectKey())
+            .contentType(mime)
+            .contentLength(input.sizeBytes())
+            .build();
+    String url =
+        presigner
+            .presignPutObject(
+                b -> b.signatureDuration(Duration.ofMinutes(10)).putObjectRequest(req))
+            .url()
+            .toString();
+    audit.record(userId, null, null, "FILE_UPLOAD_REQUESTED", "FILE", f.getId(), Map.of());
+    return new Upload(f.getId(), url, Instant.now().plusSeconds(600), Map.of("Content-Type", mime));
+  }
+
+  @Transactional
   public FileView verify(UUID company, UUID id) {
     var f =
         files
             .lock(id)
-            .filter(x -> x.getOwnerCompanyId().equals(company))
+            .filter(x -> Objects.equals(x.getOwnerCompanyId(), company))
             .orElseThrow(this::missing);
+    return verifyLocked(f, company);
+  }
+
+  @Transactional
+  public FileView verifyPersonal(UUID id) {
+    UUID userId = actors.current().userId();
+    var f =
+        files
+            .lock(id)
+            .filter(
+                x ->
+                    x.getOwnerCompanyId() == null && Objects.equals(x.getUploadedBy(), userId))
+            .orElseThrow(
+                () -> new ResourceNotFoundException("File was not found for this account."));
+    return verifyLocked(f, null);
+  }
+
+  private FileView verifyLocked(FileObject f, UUID auditCompanyId) {
+    UUID id = f.getId();
     if (f.getStatus().equals("AVAILABLE")) return view(f);
     if (!f.getStatus().equals("PENDING"))
       throw new ConflictException("File cannot be verified in this status.");
@@ -103,7 +149,8 @@ public class StorageService {
                       .sourceKey(f.getObjectKey())
                       .copySourceIfMatch(h.eTag()));
       f.available(key, copy.copyObjectResult().eTag());
-      audit.record(actors.current().userId(), company, null, "FILE_VERIFIED", "FILE", id, Map.of());
+      audit.record(
+          actors.current().userId(), auditCompanyId, null, "FILE_VERIFIED", "FILE", id, Map.of());
       return view(f);
     } catch (S3Exception ex) {
       throw new BusinessRuleException(
@@ -152,6 +199,77 @@ public class StorageService {
     if (!"AVAILABLE".equals(f.getStatus()) || !f.getContentType().startsWith(prefix))
       throw new BusinessRuleException("File must be verified and have the required content type.");
     return reference(f);
+  }
+
+  @Transactional(readOnly = true)
+  public FileRef requirePersonalAvailableImage(UUID id, UUID userId) {
+    var f =
+        files
+            .findByIdAndOwnerCompanyIdIsNullAndUploadedBy(id, userId)
+            .orElseThrow(
+                () -> new ResourceNotFoundException("File was not found for this account."));
+    if (!"AVAILABLE".equals(f.getStatus()) || !f.getContentType().startsWith("image/"))
+      throw new BusinessRuleException("File must be a verified image.");
+    return reference(f);
+  }
+
+  private String signInline(FileObject f, Duration ttl) {
+    var request =
+        GetObjectRequest.builder()
+            .bucket(bucket)
+            .key(f.getObjectKey())
+            .responseContentDisposition(ContentDisposition.inline().build().toString())
+            .responseContentType(f.getContentType())
+            .build();
+    return presigner
+        .presignGetObject(b -> b.signatureDuration(ttl).getObjectRequest(request))
+        .url()
+        .toString();
+  }
+
+  @Transactional(readOnly = true)
+  public String presignInlineImage(UUID fileId, Duration ttl) {
+    if (fileId == null) return null;
+    return files
+        .findById(fileId)
+        .filter(f -> "AVAILABLE".equals(f.getStatus()) && f.getContentType().startsWith("image/"))
+        .map(f -> signInline(f, ttl))
+        .orElse(null);
+  }
+
+  @Transactional(readOnly = true)
+  public Map<UUID, String> presignInlineImages(Collection<UUID> fileIds, Duration ttl) {
+    if (fileIds == null || fileIds.isEmpty()) return Collections.emptyMap();
+    var distinct = fileIds.stream().filter(Objects::nonNull).distinct().toList();
+    if (distinct.isEmpty()) return Collections.emptyMap();
+    Map<UUID, String> urls = new HashMap<>();
+    for (var f : files.findAllById(distinct)) {
+      if ("AVAILABLE".equals(f.getStatus()) && f.getContentType().startsWith("image/")) {
+        urls.put(f.getId(), signInline(f, ttl));
+      }
+    }
+    return urls;
+  }
+
+  @Transactional(readOnly = true)
+  public ImageContent readVerifiedImage(UUID fileId) {
+    var f =
+        files
+            .findById(fileId)
+            .orElseThrow(() -> new ResourceNotFoundException("Image was not found."));
+    if (!"AVAILABLE".equals(f.getStatus())
+        || !f.getContentType().startsWith("image/")
+        || f.getSizeBytes() > 5 * 1024 * 1024L)
+      throw new BusinessRuleException("Image is unavailable or too large.");
+    try (var stream =
+        s3.getObject(b -> b.bucket(bucket).key(f.getObjectKey()).ifMatch(f.getChecksum()))) {
+      byte[] data = stream.readNBytes((int) f.getSizeBytes() + 1);
+      if (data.length != f.getSizeBytes())
+        throw new BusinessRuleException("Stored object size changed.");
+      return new ImageContent(f.getContentType(), data);
+    } catch (java.io.IOException | S3Exception ex) {
+      throw new BusinessRuleException("Stored object could not be read.");
+    }
   }
 
   private FileRef reference(FileObject f) {
@@ -234,6 +352,8 @@ public class StorageService {
   }
 
   public record PdfContent(String filename, byte[] bytes) {}
+
+  public record ImageContent(String contentType, byte[] bytes) {}
 
   public record FileRef(
       UUID id,

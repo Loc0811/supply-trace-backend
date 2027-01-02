@@ -6,10 +6,12 @@ import com.supplytrace.modules.company.api.CompanyDtos.*;
 import com.supplytrace.modules.company.domain.*;
 import com.supplytrace.modules.company.infrastructure.*;
 import com.supplytrace.modules.identity.application.*;
+import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
 import com.supplytrace.shared.web.PageResponse;
+import java.time.Duration;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
@@ -27,6 +29,7 @@ public class CompanyService {
   private final CompanyRoleAssignmentService companyAssignments;
   private final AuditLogService audit;
   private final OutboxService outbox;
+  private final StorageService storage;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
   @Transactional(readOnly = true, timeout = 5)
@@ -191,7 +194,28 @@ public class CompanyService {
 
   @Transactional(readOnly = true, timeout = 5)
   public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
-    return operations.members(company, page);
+    return withAvatars(operations.members(company, page));
+  }
+
+  private PageResponse<Map<String, Object>> withAvatars(PageResponse<Map<String, Object>> page) {
+    var ids =
+        page.content().stream()
+            .map(row -> (UUID) row.get("avatar_file_id"))
+            .filter(Objects::nonNull)
+            .toList();
+    var urls = storage.presignInlineImages(ids, Duration.ofMinutes(30));
+    var content =
+        page.content().stream()
+            .map(
+                row -> {
+                  Map<String, Object> copy = new LinkedHashMap<>(row);
+                  UUID fileId = (UUID) row.get("avatar_file_id");
+                  copy.put("avatar_url", fileId == null ? null : urls.get(fileId));
+                  return copy;
+                })
+            .toList();
+    return new PageResponse<>(
+        content, page.page(), page.size(), page.totalElements(), page.totalPages(), page.totalCapped());
   }
 
   @Transactional(readOnly = true, timeout = 5)

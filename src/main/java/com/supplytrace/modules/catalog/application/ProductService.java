@@ -6,6 +6,7 @@ import com.supplytrace.modules.catalog.domain.*;
 import com.supplytrace.modules.catalog.infrastructure.*;
 import com.supplytrace.modules.company.application.CompanyService;
 import com.supplytrace.modules.identity.application.CurrentActorProvider;
+import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.modules.workspace.application.WorkspaceService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
@@ -15,6 +16,7 @@ import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
 import com.supplytrace.shared.web.Pageables;
 import com.supplytrace.shared.web.SearchFilters;
+import java.time.Duration;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
@@ -37,6 +39,7 @@ public class ProductService {
   private final AuthorizationService authz;
   private final AuditLogService audit;
   private final OutboxService outbox;
+  private final StorageService storage;
   private final ObjectMapper json;
 
   @Transactional(readOnly = true, timeout = 5)
@@ -48,19 +51,34 @@ public class ProductService {
             .and("x.company_id=:scope", "scope", company)
             .search(filter.q(), null, "x.code", "x.name")
             .equal("x.status", filter.status(), "ACTIVE", "INACTIVE");
+    var found = searches.page(SupplierProduct.class, spec, page);
+    var urls =
+        storage.presignInlineImages(
+            found.getContent().stream().map(SupplierProduct::getImageFileId).toList(),
+            Duration.ofMinutes(15));
     return PageResponse.from(
-        searches.page(SupplierProduct.class, spec, page).map(SupplierView::from));
+        found.map(
+            p ->
+                SupplierView.from(
+                    p, p.getImageFileId() == null ? null : urls.get(p.getImageFileId()))));
   }
 
   @Transactional
   public SupplierView createSupplier(UUID company, SupplierCreate input) {
     companies.lockActiveCompany(company);
+    if (input.imageFileId() != null)
+      storage.requireAvailableFile(input.imageFileId(), company, "image/");
     var p =
         suppliers.saveAndFlush(
             new SupplierProduct(
-                company, code(input.code()), text(input.name()), input.description()));
+                company,
+                code(input.code()),
+                text(input.name()),
+                input.description(),
+                input.imageFileId()));
     audit(company, null, "SUPPLIER_PRODUCT_CREATED", p.getId());
-    return SupplierView.from(p);
+    return SupplierView.from(
+        p, storage.presignInlineImage(p.getImageFileId(), Duration.ofMinutes(15)));
   }
 
   @Transactional
@@ -69,11 +87,22 @@ public class ProductService {
     var p =
         suppliers.findByIdAndCompanyId(id, company).orElseThrow(() -> missing("Supplier product"));
     String old = p.getName();
+    UUID oldImage = p.getImageFileId();
+    boolean clearImage = Boolean.TRUE.equals(input.clearImage());
+    boolean updateImage = clearImage || input.imageFileId() != null;
+    UUID nextImage = null;
+    if (!clearImage && input.imageFileId() != null) {
+      if (!input.imageFileId().equals(oldImage))
+        storage.requireAvailableFile(input.imageFileId(), company, "image/");
+      nextImage = input.imageFileId();
+    }
     p.update(
         input.code() == null ? null : code(input.code()),
         input.name() == null ? null : text(input.name()),
         input.description(),
-        input.status());
+        input.status(),
+        updateImage,
+        nextImage);
     if (!old.equals(p.getName()))
       outbox.enqueue(
           "SUPPLIER_PRODUCT",
@@ -81,8 +110,16 @@ public class ProductService {
           "domain.events",
           "SUPPLIER_PRODUCT_RENAMED",
           Map.of("companyId", company, "name", p.getName()));
+    if (!Objects.equals(oldImage, p.getImageFileId()))
+      outbox.enqueue(
+          "SUPPLIER_PRODUCT",
+          id,
+          "domain.events",
+          "SUPPLIER_PRODUCT_IMAGE_CHANGED",
+          Map.of("companyId", company));
     audit(company, null, "SUPPLIER_PRODUCT_UPDATED", id);
-    return SupplierView.from(p);
+    return SupplierView.from(
+        p, storage.presignInlineImage(p.getImageFileId(), Duration.ofMinutes(15)));
   }
 
   @Transactional(readOnly = true, timeout = 5)
@@ -94,13 +131,23 @@ public class ProductService {
             .and("x.workspace_id=:scope", "scope", workspace)
             .search(filter.q(), null, "x.code", "x.name")
             .equal("x.status", filter.status(), "ACTIVE", "INACTIVE");
-    return PageResponse.from(searches.page(WorkspaceProduct.class, spec, page).map(this::view));
+    var found = searches.page(WorkspaceProduct.class, spec, page);
+    var urls =
+        storage.presignInlineImages(
+            found.getContent().stream().map(WorkspaceProduct::getImageFileId).toList(),
+            Duration.ofMinutes(15));
+    return PageResponse.from(
+        found.map(
+            p -> view(p, p.getImageFileId() == null ? null : urls.get(p.getImageFileId()))));
   }
 
   @Transactional
   public WorkspaceView createProduct(UUID workspace, WorkspaceCreate input) {
     workspaces.lockForAccess(workspace);
     catalog.lockUnitForUse(input.unitId());
+    UUID actorCompany = authz.company().companyId();
+    if (input.imageFileId() != null)
+      storage.requireAvailableFile(input.imageFileId(), actorCompany, "image/");
     var p =
         products.saveAndFlush(
             new WorkspaceProduct(
@@ -108,9 +155,10 @@ public class ProductService {
                 code(input.code()),
                 text(input.name()),
                 input.unitId(),
-                spec(input.specification())));
-    audit(authz.company().companyId(), workspace, "WORKSPACE_PRODUCT_CREATED", p.getId());
-    return view(p);
+                spec(input.specification()),
+                input.imageFileId()));
+    audit(actorCompany, workspace, "WORKSPACE_PRODUCT_CREATED", p.getId());
+    return view(p, storage.presignInlineImage(p.getImageFileId(), Duration.ofMinutes(15)));
   }
 
   @Transactional
@@ -125,13 +173,25 @@ public class ProductService {
         throw new BusinessRuleException("Unit cannot change after orders reference this product.");
       catalog.lockUnitForUse(input.unitId());
     }
+    UUID actorCompany = authz.company().companyId();
     String old = p.getName();
+    UUID oldImage = p.getImageFileId();
+    boolean clearImage = Boolean.TRUE.equals(input.clearImage());
+    boolean updateImage = clearImage || input.imageFileId() != null;
+    UUID nextImage = null;
+    if (!clearImage && input.imageFileId() != null) {
+      if (!input.imageFileId().equals(oldImage))
+        storage.requireAvailableFile(input.imageFileId(), actorCompany, "image/");
+      nextImage = input.imageFileId();
+    }
     p.update(
         input.code() == null ? null : code(input.code()),
         input.name() == null ? null : text(input.name()),
         input.unitId(),
         input.specification() == null ? null : spec(input.specification()),
-        input.status());
+        input.status(),
+        updateImage,
+        nextImage);
     if (!old.equals(p.getName()))
       outbox.enqueue(
           "WORKSPACE_PRODUCT",
@@ -139,11 +199,18 @@ public class ProductService {
           "domain.events",
           "WORKSPACE_PRODUCT_RENAMED",
           Map.of("workspaceId", workspace, "name", p.getName()));
-    audit(authz.company().companyId(), workspace, "WORKSPACE_PRODUCT_UPDATED", id);
-    return view(p);
+    if (!Objects.equals(oldImage, p.getImageFileId()))
+      outbox.enqueue(
+          "WORKSPACE_PRODUCT",
+          id,
+          "domain.events",
+          "WORKSPACE_PRODUCT_IMAGE_CHANGED",
+          Map.of("workspaceId", workspace));
+    audit(actorCompany, workspace, "WORKSPACE_PRODUCT_UPDATED", id);
+    return view(p, storage.presignInlineImage(p.getImageFileId(), Duration.ofMinutes(15)));
   }
 
-  private WorkspaceView view(WorkspaceProduct p) {
+  private WorkspaceView view(WorkspaceProduct p, String imageUrl) {
     return new WorkspaceView(
         p.getId(),
         p.getWorkspaceId(),
@@ -152,7 +219,9 @@ public class ProductService {
         p.getUnitId(),
         json.readTree(p.getSpecification()),
         p.getStatus().name(),
-        p.getVersion());
+        p.getVersion(),
+        p.getImageFileId(),
+        imageUrl);
   }
 
   private String spec(JsonNode node) {
