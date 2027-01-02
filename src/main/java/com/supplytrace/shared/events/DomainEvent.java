@@ -10,4 +10,9 @@ public record DomainEvent(
     var n = data.get(key);
     return n == null || n.isNull() ? null : UUID.fromString(n.asString());
   }
+
+  public String text(String key) {
+    var n = data.get(key);
+    return n == null || n.isNull() ? null : n.asString();
+  }
 }

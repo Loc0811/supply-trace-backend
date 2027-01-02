@@ -50,6 +50,12 @@ public class OwnershipTransferService {
         "OWNERSHIP_TRANSFER",
         id,
         Map.of("toUserId", input.toUserId()));
+    outbox.enqueue(
+        "COMPANY",
+        company,
+        "domain.events",
+        "COMPANY_OWNERSHIP_TRANSFER_REQUESTED",
+        Map.of("companyId", company, "transferId", id, "fromUserId", actor, "toUserId", input.toUserId()));
     return repository.list(company).stream()
         .filter(v -> v.id().equals(id))
         .findFirst()
@@ -93,14 +99,14 @@ public class OwnershipTransferService {
           Map.of("companyId", company, "fromUserId", r.from(), "toUserId", r.to()));
     } else {
       repository.resolve(id, decision, now);
-      audit.record(
-          actor,
+      String event = "COMPANY_OWNERSHIP_TRANSFER_" + decision;
+      audit.record(actor, company, null, event, "OWNERSHIP_TRANSFER", id, Map.of());
+      outbox.enqueue(
+          "COMPANY",
           company,
-          null,
-          "COMPANY_OWNERSHIP_TRANSFER_" + decision,
-          "OWNERSHIP_TRANSFER",
-          id,
-          Map.of());
+          "domain.events",
+          event,
+          Map.of("companyId", company, "transferId", id, "fromUserId", r.from(), "toUserId", r.to()));
     }
   }
 

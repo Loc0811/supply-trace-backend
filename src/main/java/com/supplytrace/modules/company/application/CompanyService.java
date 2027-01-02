@@ -92,6 +92,12 @@ public class CompanyService {
     UUID request = operations.request(company, user, input.message());
     audit.record(
         user, company, null, "COMPANY_JOIN_REQUESTED", "COMPANY_JOIN_REQUEST", request, Map.of());
+    outbox.enqueue(
+        "COMPANY",
+        company,
+        "domain.events",
+        "COMPANY_JOIN_REQUESTED",
+        Map.of("companyId", company, "userId", user, "requestId", request));
     return new RequestCreated(request, "PENDING");
   }
 
@@ -133,6 +139,13 @@ public class CompanyService {
           "domain.events",
           "COMPANY_MEMBER_JOINED",
           Map.of("userId", candidate));
+    else
+      outbox.enqueue(
+          "COMPANY",
+          company,
+          "domain.events",
+          "COMPANY_JOIN_REJECTED",
+          Map.of("companyId", company, "userId", candidate));
   }
 
   @Transactional

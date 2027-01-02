@@ -30,31 +30,77 @@ public class NotificationService {
   private final CurrentActorProvider actors;
   private static final Map<String, String> TITLES =
       Map.ofEntries(
+          Map.entry("COMPANY_JOIN_REQUESTED", "Có yêu cầu gia nhập công ty mới"),
+          Map.entry("COMPANY_JOIN_REJECTED", "Yêu cầu gia nhập công ty bị từ chối"),
           Map.entry("COMPANY_MEMBER_JOINED", "Có thành viên mới"),
+          Map.entry("COMPANY_OWNERSHIP_TRANSFER_REQUESTED", "Có yêu cầu chuyển quyền sở hữu công ty"),
+          Map.entry("COMPANY_OWNERSHIP_TRANSFER_CANCELLED", "Yêu cầu chuyển quyền sở hữu đã hủy"),
+          Map.entry("COMPANY_OWNERSHIP_TRANSFER_REJECTED", "Yêu cầu chuyển quyền sở hữu bị từ chối"),
+          Map.entry("COMPANY_OWNERSHIP_TRANSFERRED", "Đã chuyển quyền sở hữu công ty"),
+          Map.entry("WORKSPACE_JOIN_REQUESTED", "Có yêu cầu tham gia không gian mới"),
+          Map.entry("WORKSPACE_JOIN_APPROVED", "Đã được duyệt tham gia không gian"),
+          Map.entry("WORKSPACE_JOIN_REJECTED", "Yêu cầu tham gia không gian bị từ chối"),
+          Map.entry("MAPPING_REQUESTED", "Có đề xuất liên kết sản phẩm mới"),
+          Map.entry("MAPPING_APPROVED", "Đã duyệt liên kết sản phẩm"),
+          Map.entry("MAPPING_REJECTED", "Đề xuất liên kết sản phẩm bị từ chối"),
+          Map.entry("MAPPING_DISABLED", "Đã ngừng liên kết sản phẩm"),
+          Map.entry("SUPPLY_INVITATION_SENT", "Có lời mời cung cấp mới"),
+          Map.entry("SUPPLY_INVITATION_CANCELLED", "Lời mời cung cấp đã bị hủy"),
+          Map.entry("SUPPLY_INVITATION_REJECTED", "Nhà cung cấp đã từ chối lời mời"),
+          Map.entry("SUPPLY_ORDER_PUBLISHED", "Có đơn cung cấp mở thầu mới"),
+          Map.entry("SUPPLY_ORDER_BIDDING_OPENED", "Đơn cung cấp đã mở thầu"),
           Map.entry("SUPPLY_BID_SUBMITTED", "Có giá cung cấp mới"),
           Map.entry("SUPPLY_ORDER_AWARDED", "Đã chọn nhà cung cấp"),
           Map.entry("SUPPLY_AWARD_REVOKED", "Đã thu hồi lựa chọn cung cấp"),
+          Map.entry("TRANSPORT_INVITED", "Có lời mời vận chuyển mới"),
+          Map.entry("TRANSPORT_INVITATION_CANCELLED", "Lời mời vận chuyển đã bị hủy"),
+          Map.entry("TRANSPORT_INVITATION_REJECTED", "Nhà xe đã từ chối lời mời"),
+          Map.entry("TRANSPORT_BID_SUBMITTED", "Có báo giá vận chuyển mới"),
           Map.entry("TRANSPORT_AWARDED", "Đã chọn đơn vị vận chuyển"),
           Map.entry("TRANSPORT_AWARD_REVOKED", "Đã thu hồi nhà xe"),
+          Map.entry("TRIP_ASSIGNED", "Bạn được phân công chuyến xe mới"),
           Map.entry("TRIP_STARTED", "Chuyến xe đã xuất phát"),
           Map.entry("TRIP_STOP_ARRIVED", "Xe đã tới điểm giao"),
           Map.entry("GOODS_RECEIVED", "Đã xác nhận nhận hàng"),
+          Map.entry("CERTIFICATE_SUBMITTED", "Có chứng nhận chờ xét duyệt"),
+          Map.entry("CERTIFICATE_APPROVED", "Chứng nhận đã được phê duyệt"),
+          Map.entry("CERTIFICATE_REJECTED", "Chứng nhận bị từ chối"),
+          Map.entry("CERTIFICATE_REVOKED", "Chứng nhận đã bị thu hồi"),
+          Map.entry("JOURNAL_SUBMITTED", "Có nhật ký sản xuất chờ duyệt"),
+          Map.entry("JOURNAL_APPROVED", "Nhật ký sản xuất đã được duyệt"),
+          Map.entry("JOURNAL_REJECTED", "Nhật ký sản xuất bị trả lại"),
           Map.entry("AI_EXTRACTION_COMPLETED", "Đã đọc xong chứng nhận"),
           Map.entry("AI_EXTRACTION_FAILED", "Chưa thể đọc chứng nhận"));
 
   @Transactional
   public List<Delivery> handle(DomainEvent e) {
+    if ("SUPPLY_ORDER_PUBLISHED".equals(e.type()) && !"BIDDING".equals(e.text("selectionMethod")))
+      return List.of();
     if (!TITLES.containsKey(e.type()) || !processed.claim("notification-worker", e.id()))
       return List.of();
     List<Delivery> deliveries = new ArrayList<>();
+    String type = e.type();
     String target =
-        e.type().startsWith("AI_")
+        type.startsWith("AI_")
             ? "EXTRACTION_JOB"
-            : e.type().startsWith("SUPPLY_")
-                ? "SUPPLY_ORDER"
-                : e.type().equals("COMPANY_MEMBER_JOINED")
-                    ? "COMPANY"
-                    : e.type().equals("GOODS_RECEIVED") ? "GOODS_RECEIPT" : "TRIP";
+            : type.startsWith("CERTIFICATE_")
+                ? "CERTIFICATE"
+                : type.startsWith("JOURNAL_")
+                    ? "JOURNAL"
+                    : type.startsWith("MAPPING_")
+                        ? "PRODUCT_MAPPING"
+                        : type.startsWith("SUPPLY_")
+                            ? "SUPPLY_ORDER"
+                            : type.startsWith("COMPANY_")
+                                ? "COMPANY"
+                                : type.startsWith("WORKSPACE_")
+                                    ? "WORKSPACE"
+                                    : type.equals("GOODS_RECEIVED")
+                                        ? "GOODS_RECEIPT"
+                                        : type.equals("TRANSPORT_INVITED")
+                                                || type.equals("TRANSPORT_INVITATION_CANCELLED")
+                                            ? "TRANSPORT_MARKET"
+                                            : "TRIP";
     for (UUID user : recipients.users(e)) {
       UUID id = UUID.randomUUID();
       Instant now = Instant.now();

@@ -28,6 +28,7 @@ public class JournalService {
   private final StorageService storage;
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
+  private final com.supplytrace.shared.outbox.OutboxService outbox;
   private final tools.jackson.databind.ObjectMapper json;
 
   @Transactional
@@ -37,6 +38,13 @@ public class JournalService {
     var j = journals.saveAndFlush(new ProductionJournal(cycle, actor()));
     var r = saveRevision(j, 1, in, Instant.now());
     record(company, j.getId(), r.getId(), "JOURNAL_CREATED");
+    if ("SUBMITTED".equals(in.status()))
+      outbox.enqueue(
+          "JOURNAL",
+          j.getId(),
+          "domain.events",
+          "JOURNAL_SUBMITTED",
+          Map.of("companyId", company, "cycleId", j.getProductionCycleId(), "submittedBy", actor()));
     return view(j);
   }
 
@@ -69,6 +77,13 @@ public class JournalService {
     validate(company, in);
     var r = saveRevision(j, latest.getRevisionNumber() + 1, in, latest.getOccurredAt());
     record(company, id, r.getId(), "JOURNAL_REVISION_CREATED");
+    if ("SUBMITTED".equals(in.status()))
+      outbox.enqueue(
+          "JOURNAL",
+          id,
+          "domain.events",
+          "JOURNAL_SUBMITTED",
+          Map.of("companyId", company, "cycleId", j.getProductionCycleId(), "submittedBy", actor()));
     return view(j);
   }
 
@@ -80,6 +95,12 @@ public class JournalService {
       throw new ConflictException("Only a draft can be submitted.");
     r.submit(actor());
     record(company, journal, revision, "JOURNAL_SUBMITTED");
+    outbox.enqueue(
+        "JOURNAL",
+        journal,
+        "domain.events",
+        "JOURNAL_SUBMITTED",
+        Map.of("companyId", company, "cycleId", j.getProductionCycleId(), "submittedBy", actor()));
     return view(j);
   }
 
@@ -97,7 +118,13 @@ public class JournalService {
     }
     r.review(approve, actor(), in.note());
     revisions.flush();
-    record(company, journal, revision, approve ? "JOURNAL_APPROVED" : "JOURNAL_REJECTED");
+    String event = approve ? "JOURNAL_APPROVED" : "JOURNAL_REJECTED";
+    record(company, journal, revision, event);
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("companyId", company);
+    payload.put("cycleId", j.getProductionCycleId());
+    if (r.getSubmittedBy() != null) payload.put("submittedBy", r.getSubmittedBy());
+    outbox.enqueue("JOURNAL", journal, "domain.events", event, payload);
     return view(j);
   }
 

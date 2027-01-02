@@ -248,6 +248,14 @@ or exists(select 1 from supply_awards a where a.order_id=o.id and a.supplier_com
         o.getId(),
         "domain.events",
         action,
-        Map.of("workspaceId", o.getWorkspaceId(), "orderId", o.getId()));
+        Map.of(
+            "workspaceId",
+            o.getWorkspaceId(),
+            "orderId",
+            o.getId(),
+            "selectionMethod",
+            o.getSelectionMethod(),
+            "workspaceProductId",
+            o.getWorkspaceProductId()));
   }
 }

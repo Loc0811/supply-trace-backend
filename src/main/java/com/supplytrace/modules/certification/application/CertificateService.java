@@ -42,6 +42,13 @@ public class CertificateService {
     var cert = certificates.saveAndFlush(new Certificate(company, actor(), in.scope()));
     saveRevision(cert, 1, in);
     record(company, cert.getId(), "CERTIFICATE_CREATED");
+    if ("SUBMITTED".equals(in.status()))
+      outbox.enqueue(
+          "CERTIFICATE",
+          cert.getId(),
+          "domain.events",
+          "CERTIFICATE_SUBMITTED",
+          Map.of("companyId", company, "submittedBy", actor()));
     return view(cert);
   }
 
@@ -83,6 +90,13 @@ public class CertificateService {
     validate(company, in);
     saveRevision(cert, latest.getRevisionNumber() + 1, in);
     record(company, id, "CERTIFICATE_REVISION_CREATED");
+    if ("SUBMITTED".equals(in.status()))
+      outbox.enqueue(
+          "CERTIFICATE",
+          id,
+          "domain.events",
+          "CERTIFICATE_SUBMITTED",
+          Map.of("companyId", company, "submittedBy", actor()));
     return view(cert);
   }
 
@@ -94,6 +108,12 @@ public class CertificateService {
       throw new ConflictException("Only a draft can be submitted.");
     r.submit(actor());
     record(company, id, "CERTIFICATE_SUBMITTED");
+    outbox.enqueue(
+        "CERTIFICATE",
+        id,
+        "domain.events",
+        "CERTIFICATE_SUBMITTED",
+        Map.of("companyId", company, "submittedBy", actor()));
     return view(cert);
   }
 
@@ -109,7 +129,12 @@ public class CertificateService {
     }
     r.review(approve, actor(), in.note());
     revisions.flush();
-    record(company, id, approve ? "CERTIFICATE_APPROVED" : "CERTIFICATE_REJECTED");
+    String event = approve ? "CERTIFICATE_APPROVED" : "CERTIFICATE_REJECTED";
+    record(company, id, event);
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("companyId", company);
+    if (r.getSubmittedBy() != null) payload.put("submittedBy", r.getSubmittedBy());
+    outbox.enqueue("CERTIFICATE", id, "domain.events", event, payload);
     return view(cert);
   }
 

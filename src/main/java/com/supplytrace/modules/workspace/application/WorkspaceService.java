@@ -79,6 +79,12 @@ public class WorkspaceService {
         operations.request(
             workspace, company.companyId(), actors.current().userId(), input.message());
     record(workspace, "WORKSPACE_JOIN_REQUESTED", request);
+    outbox.enqueue(
+        "WORKSPACE",
+        workspace,
+        "domain.events",
+        "WORKSPACE_JOIN_REQUESTED",
+        Map.of("workspaceId", workspace, "companyId", company.companyId(), "requestId", request));
     return new Created(request, "PENDING");
   }
 
@@ -101,7 +107,14 @@ public class WorkspaceService {
                       participation, applicant, member, actors.current().userId()));
     }
     operations.review(request, approve, actors.current().userId());
-    record(workspace, approve ? "WORKSPACE_JOIN_APPROVED" : "WORKSPACE_JOIN_REJECTED", request);
+    String event = approve ? "WORKSPACE_JOIN_APPROVED" : "WORKSPACE_JOIN_REJECTED";
+    record(workspace, event, request);
+    outbox.enqueue(
+        "WORKSPACE",
+        workspace,
+        "domain.events",
+        event,
+        Map.of("workspaceId", workspace, "companyId", applicant, "requestId", request));
   }
 
   @Transactional
