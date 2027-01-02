@@ -51,11 +51,26 @@ public interface ProductMappingRepository extends JpaRepository<ProductMapping, 
           """
           select exists(select 1 from product_mappings
             where workspace_id in (:workspaces) and supplier_product_id=:source
-              and workspace_product_id is null and status='PENDING')
+              and status in ('PENDING','APPROVED'))
           """,
       nativeQuery = true)
-  boolean pendingUnassigned(
+  boolean activeOrPendingInWorkspaces(
       @Param("workspaces") Collection<UUID> workspaces, @Param("source") UUID source);
+
+  @Query(
+      value =
+          """
+          select exists(select 1 from product_mappings m
+            join supplier_products s on s.id=m.supplier_product_id
+            where m.workspace_id=:workspace and m.workspace_product_id=:target
+              and s.company_id=:supplierCompany and m.status='APPROVED' and m.id<>:mapping)
+          """,
+      nativeQuery = true)
+  boolean companyTargetApprovedExists(
+      @Param("workspace") UUID workspace,
+      @Param("supplierCompany") UUID supplierCompany,
+      @Param("target") UUID target,
+      @Param("mapping") UUID mapping);
 
   @Query(
       value =
@@ -98,16 +113,23 @@ public interface ProductMappingRepository extends JpaRepository<ProductMapping, 
       value =
           MAPPING_VIEW
               + " where m.workspace_id=:workspace and (:host or s.company_id=:company)"
+              + " and (cast(:status as text) is null or m.status=cast(:status as text))"
+              + " and (cast(:workspaceProductId as uuid) is null or"
+              + " m.workspace_product_id=cast(:workspaceProductId as uuid))"
               + " order by m.requested_at desc, m.id desc",
       countQuery =
           """
           select count(*) from product_mappings m join supplier_products s on s.id=m.supplier_product_id
           where m.workspace_id=:workspace and (:host or s.company_id=:company)
+            and (cast(:status as text) is null or m.status=cast(:status as text))
+            and (cast(:workspaceProductId as uuid) is null or m.workspace_product_id=cast(:workspaceProductId as uuid))
           """,
       nativeQuery = true)
   Page<MappingView> visible(
       @Param("workspace") UUID workspace,
       @Param("company") UUID company,
       @Param("host") boolean host,
+      @Param("status") String status,
+      @Param("workspaceProductId") UUID workspaceProductId,
       Pageable page);
 }

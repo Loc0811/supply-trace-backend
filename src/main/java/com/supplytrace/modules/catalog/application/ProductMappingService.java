@@ -30,6 +30,7 @@ public class ProductMappingService {
   private final AuthorizationService authz;
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
+  private final com.supplytrace.shared.outbox.OutboxService outbox;
 
   @Transactional(readOnly = true, timeout = 5)
   public List<MappingWorkspace> mappingWorkspaces(UUID company, UUID product) {
@@ -64,20 +65,38 @@ public class ProductMappingService {
       authz.require(authz.canWorkspace(workspace, "WORKSPACE:mapping.request"));
       workspaces.requireActiveParticipant(workspace, company);
     }
-    if (mappings.pendingUnassigned(ordered, product))
-      throw new ConflictException("An unassigned proposal is already pending for this product.");
+    if (mappings.activeOrPendingInWorkspaces(ordered, product))
+      throw new ConflictException(
+          "This supplier product already has a pending or approved mapping in one of the selected"
+              + " workspaces.");
 
     UUID actor = actors.current().userId();
     var proposals = ordered.stream().map(ws -> new ProductMapping(ws, product, actor)).toList();
     mappings.saveAllAndFlush(proposals);
     for (var mapping : proposals) {
       record(actor, company, mapping, "MAPPING_REQUESTED", MappingStatus.PENDING);
+      outbox.enqueue(
+          "PRODUCT_MAPPING",
+          mapping.getId(),
+          "domain.events",
+          "MAPPING_REQUESTED",
+          Map.of(
+              "workspaceId",
+              mapping.getWorkspaceId(),
+              "mappingId",
+              mapping.getId(),
+              "supplierCompanyId",
+              company,
+              "requestedBy",
+              actor));
     }
     return mappings.views(proposals.stream().map(ProductMapping::getId).toList());
   }
 
   @Transactional(readOnly = true, timeout = 5)
-  public PageResponse<MappingView> list(UUID workspace, Pageable page) {
+  public PageResponse<MappingView> list(
+      UUID workspace, String status, UUID workspaceProductId, Pageable page) {
+    Pageables.allowed(status, "status", "PENDING", "APPROVED", "REJECTED", "DISABLED");
     page = Pageables.sanitize(page, Sort.unsorted());
     UUID company = authz.company().companyId();
     return PageResponse.from(
@@ -86,6 +105,8 @@ public class ProductMappingService {
             company,
             workspaces.ownerCompany(workspace).equals(company)
                 || authz.canWorkspace(workspace, "WORKSPACE:mapping.approve"),
+            status,
+            workspaceProductId,
             page));
   }
 
@@ -112,6 +133,10 @@ public class ProductMappingService {
       requireActiveTarget(workspace, target);
     }
     requireAvailablePair(mapping, target);
+    if (mappings.companyTargetApprovedExists(workspace, company, target, mapping.getId()))
+      throw new ConflictException(
+          "This supplier company already has an approved product linked to the selected workspace"
+              + " product.");
     mapping.approve(target, actors.current().userId(), input.note());
     return saveAndView(mapping, "MAPPING_APPROVED", MappingStatus.PENDING);
   }
@@ -167,6 +192,14 @@ public class ProductMappingService {
   private MappingView saveAndView(ProductMapping mapping, String action, MappingStatus previous) {
     mappings.saveAndFlush(mapping);
     record(actors.current().userId(), authz.company().companyId(), mapping, action, previous);
+    UUID supplierCompany =
+        mappings.sourceCompany(mapping.getWorkspaceId(), mapping.getId()).orElse(null);
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("workspaceId", mapping.getWorkspaceId());
+    payload.put("mappingId", mapping.getId());
+    payload.put("requestedBy", mapping.getRequestedBy());
+    if (supplierCompany != null) payload.put("supplierCompanyId", supplierCompany);
+    outbox.enqueue("PRODUCT_MAPPING", mapping.getId(), "domain.events", action, payload);
     return mappings
         .view(mapping.getWorkspaceId(), mapping.getId())
         .orElseThrow(ProductMappingService::missing);

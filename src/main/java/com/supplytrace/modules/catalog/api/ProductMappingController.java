@@ -51,8 +51,12 @@ public class ProductMappingController {
 
   @GetMapping(MAPPINGS)
   @PreAuthorize("@authz.isWorkspaceCompanyMember(#workspaceId)")
-  public PageResponse<MappingView> list(@PathVariable UUID workspaceId, Pageable page) {
-    return mappings.list(workspaceId, page);
+  public PageResponse<MappingView> list(
+      @PathVariable UUID workspaceId,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) UUID workspaceProductId,
+      Pageable page) {
+    return mappings.list(workspaceId, status, workspaceProductId, page);
   }
 
   @PostMapping(MAPPINGS + "/{mappingId}/approve")

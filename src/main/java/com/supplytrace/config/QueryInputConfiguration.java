@@ -82,6 +82,7 @@ public class QueryInputConfiguration implements WebMvcConfigurer {
       else if (p.endsWith("/admin/companies")) values = "ACTIVE SUSPENDED ARCHIVED";
       else if (p.matches(".*/workspaces/[^/]+/companies")) values = "ACTIVE SUSPENDED LEFT";
       else if (p.matches(".*/workspaces/[^/]+/members")) values = "ACTIVE REVOKED";
+      else if (p.endsWith("/product-mappings")) values = "PENDING APPROVED REJECTED DISABLED";
       else values = "ACTIVE INACTIVE";
       return values.split(" ");
     }
