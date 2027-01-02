@@ -275,9 +275,11 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
   public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
     var members =
         page(
-            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name,u.avatar_file_id from"
-                + " company_memberships m join users u on u.id=m.user_id where m.company_id=? order"
-                + " by m.joined_at,m.id",
+            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,"
+                + "u.email,u.full_name,u.phone,u.gender,u.avatar_file_id,"
+                + "u.status as user_status,u.email_verified_at,u.created_at as user_created_at"
+                + " from company_memberships m join users u on u.id=m.user_id where m.company_id=?"
+                + " order by m.joined_at,m.id",
             "select count(*) from company_memberships where company_id=?",
             company,
             page);
@@ -303,12 +305,62 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
       role.remove("membership_id");
       roles.computeIfAbsent(membership, ignored -> new ArrayList<>()).add(role);
     }
+
+    Map<UUID, Map<UUID, Map<String, Object>>> workspacesByMember = new HashMap<>();
+    for (var row :
+        jdbc.queryForList(
+            "select wm.company_membership_id,w.id as workspace_id,w.name as workspace_name,"
+                + "r.id as role_id,r.name as role_name,r.status as role_status"
+                + " from workspace_memberships wm"
+                + " join workspace_companies wc on wc.id=wm.workspace_company_id"
+                + " and wc.status='ACTIVE' and wc.left_at is null"
+                + " join workspaces w on w.id=wc.workspace_id and w.status='ACTIVE'"
+                + " left join workspace_member_roles mr"
+                + " on mr.workspace_membership_id=wm.id"
+                + " and mr.workspace_company_id=wm.workspace_company_id"
+                + " left join workspace_roles r on r.id=mr.role_id"
+                + " and r.workspace_company_id=wm.workspace_company_id"
+                + " where wm.company_id=? and wm.status='ACTIVE'"
+                + " and wm.company_membership_id in ("
+                + slots
+                + ")"
+                + " order by w.name,w.id,r.name,r.id",
+            args.toArray())) {
+      UUID membership = (UUID) row.get("company_membership_id");
+      UUID workspaceId = (UUID) row.get("workspace_id");
+      var wsMap = workspacesByMember.computeIfAbsent(membership, ignored -> new LinkedHashMap<>());
+      var ws =
+          wsMap.computeIfAbsent(
+              workspaceId,
+              ignored -> {
+                var entry = new LinkedHashMap<String, Object>();
+                entry.put("workspace_id", workspaceId);
+                entry.put("workspace_name", row.get("workspace_name"));
+                entry.put("roles", new ArrayList<Map<String, Object>>());
+                return entry;
+              });
+      UUID roleId = (UUID) row.get("role_id");
+      if (roleId != null) {
+        @SuppressWarnings("unchecked")
+        var wsRoles = (List<Map<String, Object>>) ws.get("roles");
+        var roleEntry = new LinkedHashMap<String, Object>();
+        roleEntry.put("id", roleId);
+        roleEntry.put("name", row.get("role_name"));
+        roleEntry.put("status", row.get("role_status"));
+        wsRoles.add(roleEntry);
+      }
+    }
+
     var content =
         members.content().stream()
             .map(
                 member -> {
+                  UUID membershipId = (UUID) member.get("id");
                   Map<String, Object> enriched = new LinkedHashMap<>(member);
-                  enriched.put("roles", roles.getOrDefault((UUID) member.get("id"), List.of()));
+                  enriched.put("roles", roles.getOrDefault(membershipId, List.of()));
+                  var wsMap = workspacesByMember.get(membershipId);
+                  enriched.put(
+                      "workspaces", wsMap == null ? List.of() : new ArrayList<>(wsMap.values()));
                   return enriched;
                 })
             .toList();
