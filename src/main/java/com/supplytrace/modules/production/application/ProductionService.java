@@ -195,6 +195,13 @@ public class ProductionService {
             .orElseThrow(() -> missing("Activity type"));
     if (!type.getStatus().equals("ACTIVE"))
       throw new BusinessRuleException("Activity type is inactive.");
+    var latest =
+        versions
+            .findFirstByActivityTypeIdOrderByVersionNumberDesc(v.getActivityTypeId())
+            .orElse(v);
+    if (!latest.getId().equals(v.getId()))
+      throw new ConflictException(
+          "Activity type has a newer version. Reload to use the latest version.");
     return v;
   }
 
