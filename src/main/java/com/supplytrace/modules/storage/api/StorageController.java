@@ -30,7 +30,10 @@ public class StorageController {
   }
 
   @GetMapping("/{fileId}/download-url")
-  public Download download(@PathVariable UUID companyId, @PathVariable UUID fileId) {
-    return storage.download(companyId, fileId);
+  public Download download(
+      @PathVariable UUID companyId,
+      @PathVariable UUID fileId,
+      @RequestParam(defaultValue = "attachment") String disposition) {
+    return storage.download(companyId, fileId, disposition);
   }
 }

@@ -41,6 +41,7 @@ public class QueryInputConfiguration implements WebMvcConfigurer {
       enumValue(r, "selectionMethod", "INTERNAL", "DIRECT", "BIDDING");
       enumValue(r, "shippingResponsibility", "SUPPLIER_ARRANGED", "BUYER_PICKUP");
       enumValue(r, "unreadOnly", "true", "false");
+      enumValue(r, "disposition", "inline", "attachment");
       String path = r.getRequestURI(), status = r.getParameter("status");
       if (status != null) {
         String[] statuses = statuses(path);

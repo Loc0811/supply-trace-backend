@@ -6,6 +6,7 @@ import com.supplytrace.modules.storage.domain.FileObject;
 import com.supplytrace.modules.storage.infrastructure.FileObjectRepository;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.web.Pageables;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
@@ -111,24 +112,29 @@ public class StorageService {
   }
 
   @Transactional(readOnly = true)
-  public Download download(UUID company, UUID id) {
+  public Download download(UUID company, UUID id, String disposition) {
+    Pageables.allowed(disposition, "disposition", "inline", "attachment");
     var f = requireAvailableFile(id, company, "");
-    var disposition = ContentDisposition.attachment();
+    boolean inline =
+        "inline".equals(disposition)
+            && ("application/pdf".equals(f.contentType()) || f.contentType().startsWith("image/"));
+    var contentDisposition = inline ? ContentDisposition.inline() : ContentDisposition.attachment();
     if ("application/pdf".equals(f.contentType())) {
       // The verified storage key ends in .verified and is not a download filename.
       String stem = f.originalName().replaceFirst("(?i)(?:\\.pdf)+$", "");
-      disposition.filename((stem.isBlank() ? "document" : stem) + ".pdf", StandardCharsets.UTF_8);
+      contentDisposition.filename(
+          (stem.isBlank() ? "document" : stem) + ".pdf", StandardCharsets.UTF_8);
     }
+    var request =
+        GetObjectRequest.builder()
+            .bucket(bucket)
+            .key(f.objectKey())
+            .responseContentDisposition(contentDisposition.build().toString());
+    if (inline) request.responseContentType(f.contentType());
     String url =
         presigner
             .presignGetObject(
-                b ->
-                    b.signatureDuration(Duration.ofMinutes(5))
-                        .getObjectRequest(
-                            r ->
-                                r.bucket(bucket)
-                                    .key(f.objectKey())
-                                    .responseContentDisposition(disposition.build().toString())))
+                b -> b.signatureDuration(Duration.ofMinutes(5)).getObjectRequest(request.build()))
             .url()
             .toString();
     return new Download(id, url, Instant.now().plusSeconds(300));
