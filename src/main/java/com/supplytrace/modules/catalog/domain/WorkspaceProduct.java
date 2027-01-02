@@ -22,6 +22,9 @@ public class WorkspaceProduct {
   @Column(columnDefinition = "jsonb")
   private String specification;
 
+  @Column(name = "image_file_id")
+  private UUID imageFileId;
+
   @Enumerated(EnumType.STRING)
   private CatalogStatus status;
 
@@ -31,24 +34,42 @@ public class WorkspaceProduct {
 
   public WorkspaceProduct(
       UUID workspace, String code, String name, UUID unit, String specification) {
+    this(workspace, code, name, unit, specification, null);
+  }
+
+  public WorkspaceProduct(
+      UUID workspace,
+      String code,
+      String name,
+      UUID unit,
+      String specification,
+      UUID imageFileId) {
     id = UUID.randomUUID();
     workspaceId = workspace;
     this.code = code;
     this.name = name;
     unitId = unit;
     this.specification = specification;
+    this.imageFileId = imageFileId;
     status = CatalogStatus.ACTIVE;
     createdAt = Instant.now();
     updatedAt = createdAt;
   }
 
   public void update(
-      String code, String name, UUID unit, String specification, CatalogStatus status) {
+      String code,
+      String name,
+      UUID unit,
+      String specification,
+      CatalogStatus status,
+      boolean updateImage,
+      UUID imageFileId) {
     if (code != null) this.code = code;
     if (name != null) this.name = name;
     if (unit != null) unitId = unit;
     if (specification != null) this.specification = specification;
     if (status != null) this.status = status;
+    if (updateImage) this.imageFileId = imageFileId;
     updatedAt = Instant.now();
   }
 }

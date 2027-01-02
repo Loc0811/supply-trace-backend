@@ -8,10 +8,12 @@ import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,26 +35,26 @@ public class JournalService {
     production.lockActiveCycleForJournal(company, cycle);
     validate(company, in);
     var j = journals.saveAndFlush(new ProductionJournal(cycle, actor()));
-    var r = saveRevision(j, 1, in);
+    var r = saveRevision(j, 1, in, Instant.now());
     record(company, j.getId(), r.getId(), "JOURNAL_CREATED");
     return view(j);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<JournalView> list(UUID company, UUID cycle, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     production.requireCycle(company, cycle);
     return PageResponse.from(journals.findByProductionCycleId(cycle, page).map(this::view));
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<RevisionView> revisions(UUID company, UUID journalId, Pageable page) {
+    page =
+        Pageables.sanitize(page, Sort.by(Sort.Order.desc("revisionNumber"), Sort.Order.desc("id")));
     UUID cycle = journals.cycleId(journalId).orElseThrow(this::missing);
     production.requireCycle(company, cycle);
     return PageResponse.from(
-        revisions
-            .findByJournalIdOrderByRevisionNumberDesc(
-                journalId, PageRequest.of(page.getPageNumber(), page.getPageSize()))
-            .map(this::view));
+        revisions.findByJournalIdOrderByRevisionNumberDesc(journalId, page).map(this::view));
   }
 
   @Transactional
@@ -65,7 +67,7 @@ public class JournalService {
         && (in.amendmentReason() == null || in.amendmentReason().isBlank()))
       throw new BusinessRuleException("Amendment reason is required after publication.");
     validate(company, in);
-    var r = saveRevision(j, latest.getRevisionNumber() + 1, in);
+    var r = saveRevision(j, latest.getRevisionNumber() + 1, in, latest.getOccurredAt());
     record(company, id, r.getId(), "JOURNAL_REVISION_CREATED");
     return view(j);
   }
@@ -106,14 +108,15 @@ public class JournalService {
       for (UUID file : new HashSet<>(in.fileIds())) storage.requireAvailableFile(file, company, "");
   }
 
-  private ProductionJournalRevision saveRevision(ProductionJournal j, int number, JournalInput in) {
+  private ProductionJournalRevision saveRevision(
+      ProductionJournal j, int number, JournalInput in, Instant occurredAt) {
     var r =
         revisions.saveAndFlush(
             new ProductionJournalRevision(
                 j.getId(),
                 number,
                 in.activityTypeVersionId(),
-                in.occurredAt(),
+                occurredAt,
                 in.data(),
                 in.status(),
                 actor(),

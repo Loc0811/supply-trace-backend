@@ -23,7 +23,7 @@ public class OwnershipTransferService {
   private final AuditLogService audit;
   private final OutboxService outbox;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<View> list(UUID company) {
     return repository.list(company);
   }

@@ -10,11 +10,13 @@ import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.time.*;
 import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -77,8 +79,9 @@ public class SupplyBiddingService {
     return view(b, revisions.findByBidIdOrderByRevisionNumberAsc(b.getId()));
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<BidView> list(UUID workspace, UUID order, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     access.readVisible(workspace, order);
     boolean buyer = authz.canWorkspace(workspace, "WORKSPACE:order.manage");
     var rows = bids.visible(order, authz.company().companyId(), buyer, page);

@@ -1,11 +1,13 @@
 package com.supplytrace.modules.transport.infrastructure;
 
 import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.web.Pageables;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -13,13 +15,14 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class TransportMarketRepository {
+  private final ProvinceSearch provinceSearch;
   private final JdbcTemplate jdbc;
   private final NamedParameterJdbcTemplate named;
 
   public void requireVisible(UUID trip, UUID company) {
     if (!Boolean.TRUE.equals(
         jdbc.queryForObject(
-"""
+            """
 select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? or t.status in ('OPEN_FOR_BIDDING','BIDDING_CLOSED') or exists(select 1 from transport_invitations i where i.trip_id=t.id and i.transporter_company_id=?) or exists(select 1 from transport_bids b where b.trip_id=t.id and b.transporter_company_id=?) or exists(select 1 from transport_awards a where a.trip_id=t.id and a.transporter_company_id=?)))
 """,
             Boolean.class,
@@ -37,20 +40,23 @@ select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? o
 
   public record MarketWeight(UUID tripId, BigDecimal weightKg) {}
 
-  public List<MarketTrip> market(UUID company, Pageable p) {
-    return jdbc.query(
-        "select id,code,pickup_snapshot,bid_deadline from trips where status='OPEN_FOR_BIDDING' and"
-            + " organizer_company_id<>? and bid_deadline>clock_timestamp() order by created_at,id"
-            + " limit ? offset ?",
+  public List<MarketTrip> market(UUID company, String q, Pageable p) {
+    p = Pageables.sanitize(p, Sort.unsorted());
+    var args = new HashMap<String, Object>();
+    String where = marketWhere(company, q, args);
+    args.put("limit", p.getPageSize());
+    args.put("offset", p.getOffset());
+    return named.query(
+        "select t.id,t.code,t.pickup_snapshot,t.bid_deadline from trips t"
+            + where
+            + " order by t.created_at desc,t.id desc limit :limit offset :offset",
+        args,
         (r, n) ->
             new MarketTrip(
                 r.getObject("id", UUID.class),
                 r.getString("code"),
                 r.getString("pickup_snapshot"),
-                r.getTimestamp("bid_deadline").toInstant()),
-        company,
-        p.getPageSize(),
-        p.getOffset());
+                r.getTimestamp("bid_deadline").toInstant()));
   }
 
   public Map<UUID, MarketTrip> tripsByIds(Collection<UUID> ids) {
@@ -108,12 +114,10 @@ select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? o
             new MarketWeight(r.getObject("trip_id", UUID.class), r.getBigDecimal("weight_kg")));
   }
 
-  public long count(UUID company) {
-    return jdbc.queryForObject(
-        "select count(*) from trips where status='OPEN_FOR_BIDDING' and organizer_company_id<>? and"
-            + " bid_deadline>clock_timestamp()",
-        Long.class,
-        company);
+  public long count(UUID company, String q) {
+    var args = new HashMap<String, Object>();
+    return named.queryForObject(
+        "select count(*) from trips t" + marketWhere(company, q, args), args, Long.class);
   }
 
   public void expire(UUID trip, Instant now) {
@@ -131,5 +135,31 @@ select exists(select 1 from trips t where t.id=? and (t.organizer_company_id=? o
                 + " status='PENDING')",
             Boolean.class,
             trip));
+  }
+
+  private String marketWhere(UUID company, String raw, Map<String, Object> args) {
+    args.put("company", company);
+    String where =
+        " where t.status='OPEN_FOR_BIDDING' and t.organizer_company_id<>:company and"
+            + " t.bid_deadline>clock_timestamp()";
+    String q = Pageables.normalizeSearch(raw);
+    if (Pageables.isUuid(q)) {
+      args.put("searchId", UUID.fromString(q));
+      return where + " and t.id=:searchId";
+    }
+    if (q == null) return where;
+    args.put("pattern", "%" + Pageables.escapeLike(q) + "%");
+    String pickupProvince = provinceSearch.predicate("t.pickup_snapshot", q, args, "pickupArea");
+    String stopProvince = provinceSearch.predicate("s.destination_snapshot", q, args, "stopArea");
+    return where
+        + " and (t.code ilike :pattern escape '!'"
+        + " or t.pickup_snapshot->>'name' ilike :pattern escape '!'"
+        + " or t.pickup_snapshot->>'address' ilike :pattern escape '!' or "
+        + pickupProvince
+        + " or exists(select 1 from trip_stops s where s.trip_id=t.id and s.status<>'CANCELLED' and"
+        + " (s.destination_snapshot->>'name' ilike :pattern escape '!' or"
+        + " s.destination_snapshot->>'address' ilike :pattern escape '!' or "
+        + stopProvince
+        + ")))";
   }
 }

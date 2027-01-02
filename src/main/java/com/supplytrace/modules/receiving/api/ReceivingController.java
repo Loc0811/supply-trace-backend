@@ -59,8 +59,11 @@ public class ReceivingController {
 
   @GetMapping("/inventory/entries")
   @PreAuthorize("@authz.canWorkspace(#workspaceId,'WORKSPACE:inventory.view')")
-  public PageResponse<EntryView> entries(@PathVariable UUID workspaceId, Pageable page) {
-    return receiving.entries(workspaceId, page);
+  public PageResponse<EntryView> entries(
+      @PathVariable UUID workspaceId,
+      @RequestParam(required = false) UUID workspaceProductId,
+      Pageable page) {
+    return receiving.entries(workspaceId, workspaceProductId, page);
   }
 
   @GetMapping("/inventory/summary")

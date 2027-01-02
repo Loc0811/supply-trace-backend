@@ -54,9 +54,9 @@ public class FileObject {
     createdAt = Instant.now();
     status = "PENDING";
     var date = LocalDate.now(ZoneOffset.UTC);
+    String prefix = company != null ? "companies/" + company : "users/" + actor;
     objectKey =
-        "companies/"
-            + company
+        prefix
             + "/"
             + date.getYear()
             + "/"

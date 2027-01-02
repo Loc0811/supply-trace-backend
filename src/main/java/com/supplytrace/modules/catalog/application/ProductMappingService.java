@@ -10,10 +10,11 @@ import com.supplytrace.modules.workspace.application.WorkspaceService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,7 +31,7 @@ public class ProductMappingService {
   private final CurrentActorProvider actors;
   private final AuditLogService audit;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<MappingWorkspace> mappingWorkspaces(UUID company, UUID product) {
     suppliers.findByIdAndCompanyId(product, company).orElseThrow(ProductMappingService::missing);
     return mappings.mappingWorkspaces(company, product).stream()
@@ -75,15 +76,17 @@ public class ProductMappingService {
     return mappings.views(proposals.stream().map(ProductMapping::getId).toList());
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<MappingView> list(UUID workspace, Pageable page) {
+    page = Pageables.sanitize(page, Sort.unsorted());
     UUID company = authz.company().companyId();
     return PageResponse.from(
         mappings.visible(
             workspace,
             company,
-            workspaces.ownerCompany(workspace).equals(company),
-            PageRequest.of(page.getPageNumber(), page.getPageSize())));
+            workspaces.ownerCompany(workspace).equals(company)
+                || authz.canWorkspace(workspace, "WORKSPACE:mapping.approve"),
+            page));
   }
 
   @Transactional

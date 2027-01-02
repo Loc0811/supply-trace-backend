@@ -13,4 +13,6 @@ public interface FileObjectRepository extends JpaRepository<FileObject, UUID> {
   Optional<FileObject> lock(@Param("id") UUID id);
 
   Optional<FileObject> findByIdAndOwnerCompanyId(UUID id, UUID company);
+
+  Optional<FileObject> findByIdAndOwnerCompanyIdIsNullAndUploadedBy(UUID id, UUID uploadedBy);
 }

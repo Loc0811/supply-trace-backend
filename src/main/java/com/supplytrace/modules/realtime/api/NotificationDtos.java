@@ -18,4 +18,6 @@ public final class NotificationDtos {
       Instant readAt) {}
 
   public record Delivery(UUID userId, View notification) {}
+
+  public record Feed(List<View> items, String nextCursor, boolean hasMore) {}
 }

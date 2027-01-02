@@ -8,6 +8,8 @@ import com.supplytrace.modules.transport.infrastructure.*;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.*;
 @Service
 @RequiredArgsConstructor
 public class TripDispatchService {
+  private final SearchQueryRepository searches;
   private final TripLockService locks;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
   private final TripAssignmentRepository assignments;
@@ -118,9 +121,17 @@ public class TripDispatchService {
       throw new ConflictException("Vehicle or driver is already running another trip.");
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public List<View> history(UUID id) {
-    return assignments.findByTripIdOrderByAssignedAtAsc(id).stream().map(this::view).toList();
+    return searches
+        .window(
+            TripAssignment.class,
+            new SearchQuery(" from trip_assignments a", "a", "a.assigned_at desc,a.id desc")
+                .and("a.trip_id=:trip", "trip", id),
+            200)
+        .stream()
+        .map(this::view)
+        .toList();
   }
 
   private View view(TripAssignment a) {

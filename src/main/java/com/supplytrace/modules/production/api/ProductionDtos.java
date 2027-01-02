@@ -52,7 +52,7 @@ public final class ProductionDtos {
 
   public record JournalInput(
       @NotNull UUID activityTypeVersionId,
-      @NotNull Instant occurredAt,
+      Instant occurredAt,
       @NotNull JsonNode data,
       @NotBlank @Pattern(regexp = "DRAFT|SUBMITTED") String status,
       @Size(max = 20) List<@NotNull UUID> fileIds,

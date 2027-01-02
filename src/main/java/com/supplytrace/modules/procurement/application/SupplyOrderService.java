@@ -9,11 +9,16 @@ import com.supplytrace.modules.procurement.infrastructure.*;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
 import com.supplytrace.shared.outbox.OutboxService;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
@@ -21,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @RequiredArgsConstructor
 public class SupplyOrderService {
+  private final SearchQueryRepository searches;
   private final SupplyAwardService awards;
   private final SupplyOrderRepository orders;
   private final SupplyOrderAccessService access;
@@ -156,11 +162,67 @@ public class SupplyOrderService {
     return views.from(o);
   }
 
-  @Transactional(readOnly = true)
-  public PageResponse<OrderView> list(UUID workspace, Pageable page) {
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<OrderView> list(UUID workspace, SearchFilters.Order filter, Pageable page) {
+    Pageables.allowed(
+        filter.sortBy(),
+        "sortBy",
+        "created_desc",
+        "delivery_deadline_asc",
+        "delivery_deadline_desc");
+    Pageables.range(filter.deliveryDeadlineFrom(), filter.deliveryDeadlineTo());
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
     boolean buyer = authz.canWorkspace(workspace, "WORKSPACE:order.manage");
-    return PageResponse.from(
-        orders.visible(workspace, authz.company().companyId(), buyer, page).map(views::from));
+    String order =
+        switch (filter.sortBy() == null ? "created_desc" : filter.sortBy()) {
+          case "delivery_deadline_asc" -> "o.delivery_deadline asc nulls last,o.id desc";
+          case "delivery_deadline_desc" -> "o.delivery_deadline desc nulls last,o.id desc";
+          default -> "o.created_at desc,o.id desc";
+        };
+    var spec =
+        new SearchQuery(
+                """
+from supply_orders o
+""",
+                "o",
+                order)
+            .and(
+                """
+o.workspace_id=:workspace and (:buyer or (o.status<>'DRAFT' and (
+(o.status in ('OPEN_FOR_BIDDING','BIDDING_CLOSED') and exists(select 1 from product_mappings m join supplier_products p on p.id=m.supplier_product_id where m.workspace_product_id=o.workspace_product_id and m.status='APPROVED' and p.company_id=:company and p.status='ACTIVE'))
+or exists(select 1 from supply_bids b where b.order_id=o.id and b.supplier_company_id=:company)
+or exists(select 1 from supply_invitations i where i.order_id=o.id and i.supplier_company_id=:company)
+or exists(select 1 from supply_awards a where a.order_id=o.id and a.supplier_company_id=:company))))
+""")
+            .and("o.workspace_id=:workspace", "workspace", workspace)
+            .search(
+                filter.q(),
+                null,
+                "o.code",
+                "o.product_snapshot->>'code'",
+                "o.product_snapshot->>'name'")
+            .equal(
+                "o.status",
+                filter.status(),
+                "DRAFT",
+                "OPEN_DIRECT",
+                "OPEN_FOR_BIDDING",
+                "BIDDING_CLOSED",
+                "AWARDED",
+                "COMPLETED",
+                "CANCELLED")
+            .equal("o.selection_method", filter.selectionMethod(), "DIRECT", "BIDDING")
+            .equal(
+                "o.shipping_responsibility",
+                filter.shippingResponsibility(),
+                "SUPPLIER_ARRANGED",
+                "BUYER_PICKUP");
+    spec.param("buyer", buyer).param("company", authz.company().companyId());
+    if (filter.deliveryDeadlineFrom() != null)
+      spec.and("o.delivery_deadline>=:deadlineFrom", "deadlineFrom", filter.deliveryDeadlineFrom());
+    if (filter.deliveryDeadlineTo() != null)
+      spec.and("o.delivery_deadline<=:deadlineTo", "deadlineTo", filter.deliveryDeadlineTo());
+    return PageResponse.from(searches.page(SupplyOrder.class, spec, page).map(views::from));
   }
 
   @Transactional(readOnly = true)

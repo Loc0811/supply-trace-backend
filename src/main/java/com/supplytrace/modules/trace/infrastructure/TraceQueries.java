@@ -146,12 +146,28 @@ select e.event_type,e.area_name_snapshot,e.occurred_at from trip_events e where 
         .findFirst();
   }
 
+  public Optional<UUID> productImageFileId(UUID batchId) {
+    return jdbc
+        .queryForList(
+            "select coalesce(wp.image_file_id, sp.image_file_id)"
+                + " from batches b"
+                + " join supply_orders o on o.id=b.order_id"
+                + " join workspace_products wp on wp.id=o.workspace_product_id"
+                + " join supplier_products sp on sp.id=b.supplier_product_id"
+                + " where b.id=?",
+            UUID.class,
+            batchId)
+        .stream()
+        .filter(Objects::nonNull)
+        .findFirst();
+  }
+
   public record Live(String history, Names names) {}
 
   public Live live(UUID id) {
     return jdbc.queryForObject(
 """
-select p.history_snapshot,s.name supplier_name,c.name carrier_name,d.name distributor_name,w.name workspace_name,sp.name supplier_product_name,wp.name workspace_product_name
+select p.history_snapshot,s.name supplier_name,c.name carrier_name,d.name distributor_name,w.name workspace_name,sp.name supplier_product_name,wp.name workspace_product_name,(coalesce(wp.image_file_id,sp.image_file_id) is not null) has_product_image
 from trace_publications p join batches b on b.id=p.batch_id join supply_orders o on o.id=b.order_id join goods_receipts gr on gr.batch_id=b.id join trip_batches tb on tb.id=gr.trip_batch_id join trips t on t.id=tb.trip_id
 join companies s on s.id=b.supplier_company_id left join companies c on c.id=t.carrier_company_id join workspaces w on w.id=o.workspace_id join companies d on d.id=w.owner_company_id join supplier_products sp on sp.id=b.supplier_product_id join workspace_products wp on wp.id=o.workspace_product_id where p.id=?
 """,
@@ -164,7 +180,8 @@ join companies s on s.id=b.supplier_company_id left join companies c on c.id=t.c
                     r.getString("distributor_name"),
                     r.getString("workspace_name"),
                     r.getString("supplier_product_name"),
-                    r.getString("workspace_product_name"))),
+                    r.getString("workspace_product_name"),
+                    r.getBoolean("has_product_image"))),
         id);
   }
 

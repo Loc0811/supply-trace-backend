@@ -41,6 +41,17 @@ public class PublicTraceController {
         .body(pdf.bytes());
   }
 
+  @GetMapping("/{token}/product-image")
+  public ResponseEntity<byte[]> productImage(@PathVariable String token) {
+    var image = traces.productImage(token);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .contentType(MediaType.parseMediaType(image.contentType()))
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().build().toString())
+        .header("X-Content-Type-Options", "nosniff")
+        .body(image.bytes());
+  }
+
   @GetMapping(value = "/{token}/qr", produces = MediaType.IMAGE_PNG_VALUE)
   public ResponseEntity<byte[]> image(@PathVariable String token) {
     return ResponseEntity.ok()

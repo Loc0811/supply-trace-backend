@@ -14,13 +14,16 @@ public final class ProductDtos {
   public record SupplierCreate(
       @NotBlank @Size(max = 80) String code,
       @NotBlank @Size(max = 200) String name,
-      @Size(max = 4000) String description) {}
+      @Size(max = 4000) String description,
+      UUID imageFileId) {}
 
   public record SupplierUpdate(
       @Size(min = 1, max = 80) String code,
       @Size(min = 1, max = 200) String name,
       @Size(max = 4000) String description,
-      CatalogStatus status) {}
+      CatalogStatus status,
+      UUID imageFileId,
+      Boolean clearImage) {}
 
   public record SupplierView(
       UUID id,
@@ -29,8 +32,14 @@ public final class ProductDtos {
       String name,
       String description,
       String status,
-      long version) {
+      long version,
+      UUID imageFileId,
+      String imageUrl) {
     public static SupplierView from(SupplierProduct p) {
+      return from(p, null);
+    }
+
+    public static SupplierView from(SupplierProduct p, String imageUrl) {
       return new SupplierView(
           p.getId(),
           p.getCompanyId(),
@@ -38,7 +47,9 @@ public final class ProductDtos {
           p.getName(),
           p.getDescription(),
           p.getStatus().name(),
-          p.getVersion());
+          p.getVersion(),
+          p.getImageFileId(),
+          imageUrl);
     }
   }
 
@@ -46,14 +57,17 @@ public final class ProductDtos {
       @NotBlank @Size(max = 80) String code,
       @NotBlank @Size(max = 200) String name,
       @NotNull UUID unitId,
-      JsonNode specification) {}
+      JsonNode specification,
+      UUID imageFileId) {}
 
   public record WorkspaceUpdate(
       @Size(min = 1, max = 80) String code,
       @Size(min = 1, max = 200) String name,
       UUID unitId,
       JsonNode specification,
-      CatalogStatus status) {}
+      CatalogStatus status,
+      UUID imageFileId,
+      Boolean clearImage) {}
 
   public record WorkspaceView(
       UUID id,
@@ -63,7 +77,9 @@ public final class ProductDtos {
       UUID unitId,
       JsonNode specification,
       String status,
-      long version) {}
+      long version,
+      UUID imageFileId,
+      String imageUrl) {}
 
   public record MappingRequest(@NotNull UUID supplierProductId) {
     // Do not silently accept legacy requests that expect a target or automatic approval.

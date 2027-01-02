@@ -3,6 +3,7 @@ package com.supplytrace.modules.catalog.api;
 import com.supplytrace.modules.catalog.api.ProductDtos.*;
 import com.supplytrace.modules.catalog.application.ProductService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -21,8 +22,9 @@ public class ProductController {
 
   @GetMapping("/companies/{companyId}/supplier-products")
   @PreAuthorize("@authz.isCompanyMember(#companyId)")
-  public PageResponse<SupplierView> suppliers(@PathVariable UUID companyId, Pageable page) {
-    return products.suppliers(companyId, page);
+  public PageResponse<SupplierView> suppliers(
+      @PathVariable UUID companyId, @ModelAttribute SearchFilters.Basic filter, Pageable page) {
+    return products.suppliers(companyId, filter, page);
   }
 
   @PostMapping("/companies/{companyId}/supplier-products")
@@ -44,8 +46,9 @@ public class ProductController {
 
   @GetMapping("/workspaces/{workspaceId}/products")
   @PreAuthorize("@authz.isWorkspaceCompanyMember(#workspaceId)")
-  public PageResponse<WorkspaceView> products(@PathVariable UUID workspaceId, Pageable page) {
-    return products.products(workspaceId, page);
+  public PageResponse<WorkspaceView> products(
+      @PathVariable UUID workspaceId, @ModelAttribute SearchFilters.Basic filter, Pageable page) {
+    return products.products(workspaceId, filter, page);
   }
 
   @PostMapping("/workspaces/{workspaceId}/products")

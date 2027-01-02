@@ -2,12 +2,13 @@ package com.supplytrace.modules.company.infrastructure;
 
 import com.supplytrace.modules.company.api.CompanyDtos.DiscoveryItem;
 import com.supplytrace.modules.company.api.CompanyDtos.MyJoinRequest;
-import com.supplytrace.shared.exception.BusinessRuleException;
 import com.supplytrace.shared.exception.ResourceNotFoundException;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -19,21 +20,21 @@ public class CompanyOperationsRepository {
   private final NamedParameterJdbcTemplate named;
 
   public PageResponse<DiscoveryItem> discover(UUID userId, String q, Pageable page) {
-    String search = q == null ? "" : q.trim();
-    if (search.length() > 254) throw new BusinessRuleException("Search query is too long.");
+    page = Pageables.sanitize(page, Sort.unsorted());
+    String search = Pageables.normalizeSearch(q);
     Map<String, Object> args = new HashMap<>();
     args.put("user", userId);
     String from = " from companies c";
     String where = " where c.status='ACTIVE'";
-    if (!search.isEmpty()) {
-      args.put(
-          "pattern", "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
-      args.put("query", search.toLowerCase(Locale.ROOT));
+    if (Pageables.isUuid(search)) {
+      args.put("uuid", UUID.fromString(search));
+      where += " and c.id=:uuid";
+    } else if (search != null) {
+      args.put("pattern", "%" + Pageables.escapeLike(search) + "%");
       where +=
-          " and (c.name ilike :pattern escape '!' or coalesce(c.tax_code,'') ilike :pattern"
-              + " escape '!' or c.id::text=:query)";
+          " and (c.name ilike :pattern escape '!' or c.tax_code ilike :pattern" + " escape '!')";
     }
-    long total = named.queryForObject("select count(*)" + from + where, args, Long.class);
+    String countSql = "select count(*)" + from + where;
     args.put("limit", page.getPageSize());
     args.put("offset", page.getOffset());
     var content =
@@ -69,18 +70,14 @@ public class CompanyOperationsRepository {
                   bundles,
                   r.getString("relation_status"));
             });
-    return new PageResponse<>(
-        content,
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+    return Pageables.response(
+        content, page, () -> named.queryForObject(countSql, args, Long.class));
   }
 
   public PageResponse<MyJoinRequest> myJoinRequests(UUID userId, Pageable page) {
+    page = Pageables.sanitize(page, Sort.unsorted());
     String from =
         " from company_join_requests r join companies c on c.id=r.company_id where r.user_id=?";
-    long total = jdbc.queryForObject("select count(*)" + from, Long.class, userId);
     var content =
         jdbc.query(
             "select r.id,r.company_id,c.name as company_name,c.tax_code,r.message,r.status,"
@@ -102,12 +99,8 @@ public class CompanyOperationsRepository {
             userId,
             page.getPageSize(),
             page.getOffset());
-    return new PageResponse<>(
-        content,
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+    return Pageables.response(
+        content, page, () -> jdbc.queryForObject("select count(*)" + from, Long.class, userId));
   }
 
   public boolean attached(UUID user) {
@@ -255,7 +248,7 @@ public class CompanyOperationsRepository {
               company);
       case "TRANSPORT" ->
           exists(
-"""
+              """
 select exists(select 1 from trips where carrier_company_id=? and status not in ('COMPLETED','CANCELLED'))
 or exists(select 1 from transport_invitations i join trips t on t.id=i.trip_id where i.transporter_company_id=? and i.status='PENDING' and i.expires_at>clock_timestamp() and t.status='OPEN_DIRECT')
 or exists(select 1 from transport_bids b join trips t on t.id=b.trip_id where b.transporter_company_id=? and b.status='SUBMITTED' and t.status in ('OPEN_FOR_BIDDING','BIDDING_CLOSED'))
@@ -265,7 +258,7 @@ or exists(select 1 from transport_bids b join trips t on t.id=b.trip_id where b.
               company);
       case "SUPPLY" ->
           exists(
-"""
+              """
               select exists(select 1 from batches where supplier_company_id=? and status not in ('RECEIVED','REJECTED_ON_DELIVERY','CANCELLED'))
               or exists(select 1 from supply_awards a join supply_orders o on o.id=a.order_id where a.supplier_company_id=? and a.status='ACTIVE' and o.status not in ('COMPLETED','CANCELLED'))
 or exists(select 1 from supply_invitations i join supply_orders o on o.id=i.order_id where i.supplier_company_id=? and i.status='PENDING' and i.expires_at>clock_timestamp() and o.status='OPEN_DIRECT')
@@ -282,7 +275,7 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
   public PageResponse<Map<String, Object>> members(UUID company, Pageable page) {
     var members =
         page(
-            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name from"
+            "select m.id,m.user_id,m.status,m.joined_at,m.left_at,u.email,u.full_name,u.avatar_file_id from"
                 + " company_memberships m join users u on u.id=m.user_id where m.company_id=? order"
                 + " by m.joined_at,m.id",
             "select count(*) from company_memberships where company_id=?",
@@ -328,8 +321,7 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
         "select"
             + " r.id,r.user_id,r.message,r.status,r.created_at,r.reviewed_by,r.reviewed_at,u.full_name"
             + " from company_join_requests r join users u on u.id=r.user_id where r.company_id=?"
-            + " and r.status='PENDING'"
-            + " order by r.created_at,r.id",
+            + " and r.status='PENDING' order by r.created_at,r.id",
         "select count(*) from company_join_requests r where r.company_id=? and r.status='PENDING'",
         company,
         page);
@@ -337,13 +329,10 @@ or exists(select 1 from supply_bids b join supply_orders o on o.id=b.order_id wh
 
   private PageResponse<Map<String, Object>> page(
       String sql, String count, UUID company, Pageable page) {
-    long total = jdbc.queryForObject(count, Long.class, company);
-    return new PageResponse<>(
-        jdbc.queryForList(sql + " limit ? offset ?", company, page.getPageSize(), page.getOffset()),
-        page.getPageNumber(),
-        page.getPageSize(),
-        total,
-        (int) ((total + page.getPageSize() - 1) / page.getPageSize()));
+    page = Pageables.sanitize(page, Sort.unsorted());
+    var rows =
+        jdbc.queryForList(sql + " limit ? offset ?", company, page.getPageSize(), page.getOffset());
+    return Pageables.response(rows, page, () -> jdbc.queryForObject(count, Long.class, company));
   }
 
   private Map<String, Object> one(String sql, Object... args) {

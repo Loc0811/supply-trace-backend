@@ -3,6 +3,7 @@ package com.supplytrace.modules.batch.api;
 import com.supplytrace.modules.batch.api.BatchDtos.*;
 import com.supplytrace.modules.batch.application.BatchService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.*;
@@ -25,8 +26,9 @@ public class BatchController {
 
   @GetMapping("/companies/{companyId}/batches")
   @PreAuthorize("@authz.isCompanyMember(#companyId)")
-  public PageResponse<View> list(@PathVariable UUID companyId, Pageable page) {
-    return batches.list(companyId, page);
+  public PageResponse<View> list(
+      @PathVariable UUID companyId, @ModelAttribute SearchFilters.Batch filter, Pageable page) {
+    return batches.list(companyId, filter, page);
   }
 
   @GetMapping("/companies/{companyId}/batches/{batchId}")
@@ -37,8 +39,9 @@ public class BatchController {
 
   @GetMapping("/workspaces/{workspaceId}/batches")
   @PreAuthorize(WORKSPACE_READ)
-  public PageResponse<View> workspace(@PathVariable UUID workspaceId, Pageable page) {
-    return batches.workspace(workspaceId, page);
+  public PageResponse<View> workspace(
+      @PathVariable UUID workspaceId, @ModelAttribute SearchFilters.Batch filter, Pageable page) {
+    return batches.workspace(workspaceId, filter, page);
   }
 
   @GetMapping("/workspaces/{workspaceId}/batches/{batchId}")

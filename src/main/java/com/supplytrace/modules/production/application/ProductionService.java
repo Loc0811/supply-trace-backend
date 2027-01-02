@@ -8,17 +8,23 @@ import com.supplytrace.modules.production.domain.*;
 import com.supplytrace.modules.production.infrastructure.*;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.*;
+import com.supplytrace.shared.persistence.SearchQuery;
+import com.supplytrace.shared.persistence.SearchQueryRepository;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class ProductionService {
+  private final SearchQueryRepository searches;
   private final ProductionCycleRepository cycles;
   private final ProductionUsageRepository usage;
   private final ActivityTypeRepository types;
@@ -30,9 +36,26 @@ public class ProductionService {
   private final tools.jackson.databind.ObjectMapper json;
   private final FieldSchemaValidator validator;
 
-  @Transactional(readOnly = true)
-  public PageResponse<CycleView> cycles(UUID c, Pageable p) {
-    return PageResponse.from(cycles.findByCompanyId(c, p).map(this::view));
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<CycleView> cycles(UUID c, SearchFilters.Cycle filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.by(Sort.Order.desc("startedOn"), Sort.Order.desc("id")));
+    var spec =
+        new SearchQuery(
+                " from production_cycles x join supplier_products sp on"
+                    + " sp.id=x.supplier_product_id",
+                "x",
+                "x.started_on desc,x.id desc")
+            .and("x.company_id=:company", "company", c)
+            .search(filter.q(), null, "x.name", "sp.code", "sp.name")
+            .equal("x.status", filter.status(), "ACTIVE", "COMPLETED", "CANCELLED");
+    if (filter.supplierProductId() != null)
+      spec.and("x.supplier_product_id=:product", "product", filter.supplierProductId());
+    return PageResponse.from(searches.page(ProductionCycle.class, spec, page).map(this::view));
+  }
+
+  @Transactional(readOnly = true, timeout = 5)
+  public CycleView cycle(UUID companyId, UUID cycleId) {
+    return view(requireCycle(companyId, cycleId));
   }
 
   @Transactional
@@ -104,8 +127,9 @@ public class ProductionService {
           "Journals are read-only after their cycle is completed or cancelled.");
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<TypeView> types(UUID c, Pageable p) {
+    p = Pageables.sanitize(p, Sort.by(Sort.Order.asc("name"), Sort.Order.desc("id")));
     return PageResponse.from(types.findByCompanyId(c, p).map(this::view));
   }
 
@@ -155,8 +179,9 @@ public class ProductionService {
     return view(v);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<VersionView> versions(UUID c, UUID id, Pageable p) {
+    p = Pageables.sanitize(p, Sort.by(Sort.Order.desc("versionNumber"), Sort.Order.desc("id")));
     types.findByIdAndCompanyId(id, c).orElseThrow(() -> missing("Activity type"));
     return PageResponse.from(versions.findByActivityTypeId(id, p).map(this::view));
   }
@@ -170,6 +195,13 @@ public class ProductionService {
             .orElseThrow(() -> missing("Activity type"));
     if (!type.getStatus().equals("ACTIVE"))
       throw new BusinessRuleException("Activity type is inactive.");
+    var latest =
+        versions
+            .findFirstByActivityTypeIdOrderByVersionNumberDesc(v.getActivityTypeId())
+            .orElse(v);
+    if (!latest.getId().equals(v.getId()))
+      throw new ConflictException(
+          "Activity type has a newer version. Reload to use the latest version.");
     return v;
   }
 

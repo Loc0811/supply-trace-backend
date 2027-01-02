@@ -103,6 +103,9 @@ app:
     gps:
       limit: ${APP_RATE_LIMIT_GPS_LIMIT:120}
       window: ${APP_RATE_LIMIT_GPS_WINDOW:PT1M}
+    search:
+      limit: ${APP_RATE_LIMIT_SEARCH_LIMIT:120}
+      window: ${APP_RATE_LIMIT_SEARCH_WINDOW:PT1M}
   ai:
     anthropic:
       api-key: ${ANTHROPIC_API_KEY:}

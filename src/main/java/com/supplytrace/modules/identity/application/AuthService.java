@@ -4,10 +4,12 @@ import com.supplytrace.config.AuthProperties;
 import com.supplytrace.modules.identity.api.AuthDtos.*;
 import com.supplytrace.modules.identity.domain.*;
 import com.supplytrace.modules.identity.infrastructure.*;
+import com.supplytrace.modules.storage.application.StorageService;
 import com.supplytrace.shared.audit.AuditLogService;
 import com.supplytrace.shared.exception.BusinessRuleException;
 import com.supplytrace.shared.exception.EmailNotVerifiedException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -26,6 +28,7 @@ public class AuthService {
   private final CurrentActorProvider actors;
   private final String dummyHash;
   private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
+  private final StorageService storage;
 
   public AuthService(
       UserRepository users,
@@ -35,7 +38,8 @@ public class AuthService {
       AuthProperties properties,
       AuditLogService audit,
       CurrentActorProvider actors,
-      com.supplytrace.modules.realtime.application.ConnectionRevocations revocations) {
+      com.supplytrace.modules.realtime.application.ConnectionRevocations revocations,
+      StorageService storage) {
     this.users = users;
     this.sessions = sessions;
     this.passwords = passwords;
@@ -44,6 +48,7 @@ public class AuthService {
     this.audit = audit;
     this.actors = actors;
     this.revocations = revocations;
+    this.storage = storage;
     this.dummyHash = passwords.encode(UUID.randomUUID().toString());
   }
 
@@ -138,8 +143,49 @@ public class AuthService {
 
   @Transactional(readOnly = true)
   public UserView me() {
+    User user = users.findById(actors.current().userId()).orElseThrow(AuthService::invalid);
     return IdentityService.view(
-        users.findById(actors.current().userId()).orElseThrow(AuthService::invalid));
+        user, storage.presignInlineImage(user.getAvatarFileId(), Duration.ofMinutes(60)));
+  }
+
+  @Transactional
+  public UserView updateProfile(UpdateProfile input) {
+    User user = users.lockById(actors.current().userId()).orElseThrow(AuthService::invalid);
+    if (user.getStatus() != UserStatus.ACTIVE) throw invalid();
+    String nextFullName = null;
+    if (input.fullName() != null) {
+      String trimmed = input.fullName().trim();
+      if (trimmed.isBlank()) throw new BusinessRuleException("Full name must not be blank.");
+      nextFullName = trimmed;
+    }
+    boolean clearPhone = Boolean.TRUE.equals(input.clearPhone());
+    boolean updatePhone = clearPhone || input.phone() != null;
+    String nextPhone = null;
+    if (!clearPhone && input.phone() != null) {
+      String trimmed = input.phone().trim();
+      if (!trimmed.isEmpty()) {
+        int digits = trimmed.replaceAll("\\D", "").length();
+        if (!trimmed.matches("^[0-9+().\\s-]{7,20}$") || digits < 7 || digits > 15)
+          throw new BusinessRuleException("Invalid phone number format.");
+        nextPhone = trimmed;
+      }
+    }
+    boolean clearGender = Boolean.TRUE.equals(input.clearGender());
+    boolean updateGender = clearGender || input.gender() != null;
+    UserGender nextGender = clearGender ? null : input.gender();
+    boolean clearAvatar = Boolean.TRUE.equals(input.clearAvatar());
+    boolean updateAvatar = clearAvatar || input.avatarFileId() != null;
+    UUID nextAvatar = null;
+    if (!clearAvatar && input.avatarFileId() != null) {
+      if (!input.avatarFileId().equals(user.getAvatarFileId()))
+        storage.requirePersonalAvailableImage(input.avatarFileId(), user.getId());
+      nextAvatar = input.avatarFileId();
+    }
+    user.updateProfile(
+        nextFullName, updatePhone, nextPhone, updateGender, nextGender, updateAvatar, nextAvatar);
+    audit.record(user.getId(), null, null, "USER_PROFILE_UPDATED", "USER", user.getId(), Map.of());
+    return IdentityService.view(
+        user, storage.presignInlineImage(user.getAvatarFileId(), Duration.ofMinutes(60)));
   }
 
   private Tokens issue(User user, UUID family) {

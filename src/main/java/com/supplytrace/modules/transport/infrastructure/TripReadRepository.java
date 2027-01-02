@@ -3,11 +3,14 @@ package com.supplytrace.modules.transport.infrastructure;
 import com.supplytrace.modules.transport.api.TripDtos.EventView;
 import com.supplytrace.modules.transport.api.TripDtos.Summary;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.Pageables;
+import com.supplytrace.shared.web.SearchFilters;
 import java.sql.*;
 import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -47,6 +50,7 @@ public class TripReadRepository {
       boolean organizer,
       boolean carrier,
       boolean driver,
+      SearchFilters.Trip filter,
       Pageable page) {
     var args =
         new HashMap<String, Object>(
@@ -61,20 +65,52 @@ public class TripReadRepository {
                 carrier,
                 "driver",
                 driver));
-    return summaries(PARTICIPANT, args, page);
+    return summaries(PARTICIPANT, args, filter, page);
   }
 
-  public PageResponse<Summary> workspace(UUID workspace, Pageable page) {
+  public PageResponse<Summary> workspace(UUID workspace, SearchFilters.Trip filter, Pageable page) {
     return summaries(
         "exists(select 1 from trip_stops s where s.trip_id=t.id and s.workspace_id=:workspace and"
             + " s.status<>'CANCELLED')",
         new HashMap<>(Map.of("workspace", workspace)),
+        filter,
         page);
   }
 
-  private PageResponse<Summary> summaries(String where, Map<String, Object> args, Pageable page) {
-    long total =
-        jdbc.queryForObject("select count(*) from trips t where " + where, args, Long.class);
+  private PageResponse<Summary> summaries(
+      String where, Map<String, Object> args, SearchFilters.Trip filter, Pageable page) {
+    page = Pageables.sanitize(page, Sort.unsorted());
+    Pageables.allowed(
+        filter.status(),
+        "status",
+        "DRAFT",
+        "MANIFEST_LOCKED",
+        "OPEN_DIRECT",
+        "OPEN_FOR_BIDDING",
+        "BIDDING_CLOSED",
+        "CARRIER_ASSIGNED",
+        "IN_TRANSIT",
+        "COMPLETED",
+        "CANCELLED");
+    Pageables.allowed(filter.selectionMethod(), "selectionMethod", "INTERNAL", "DIRECT", "BIDDING");
+    String q = Pageables.normalizeSearch(filter.q());
+    where = "(" + where + ")";
+    if (Pageables.isUuid(q)) {
+      args.put("searchId", UUID.fromString(q));
+      where += " and t.id=:searchId";
+    } else if (q != null) {
+      args.put("pattern", "%" + Pageables.escapeLike(q) + "%");
+      where += " and t.code ilike :pattern escape '!'";
+    }
+    if (filter.status() != null) {
+      args.put("status", filter.status());
+      where += " and t.status=:status";
+    }
+    if (filter.selectionMethod() != null) {
+      args.put("method", filter.selectionMethod());
+      where += " and t.selection_method=:method";
+    }
+    String countSql = "select count(*) from trips t where " + where;
     args.put("limit", page.getPageSize());
     args.put("offset", page.getOffset());
     var rows =
@@ -83,13 +119,14 @@ public class TripReadRepository {
                 + SUMMARY_COLUMNS
                 + " from trips t where "
                 + where
-                + " order by t.created_at desc,t.id limit :limit offset :offset",
+                + " order by t.created_at desc,t.id desc limit :limit offset :offset",
             args,
             SUMMARY);
-    return page(rows, total, page);
+    return Pageables.response(rows, page, () -> jdbc.queryForObject(countSql, args, Long.class));
   }
 
   public PageResponse<EventView> events(UUID trip, UUID workspace, Pageable page) {
+    page = Pageables.sanitize(page, Sort.unsorted());
     var args = new HashMap<String, Object>();
     args.put("trip", trip);
     String where = "e.trip_id=:trip ";
@@ -97,14 +134,13 @@ public class TripReadRepository {
       args.put("workspace", workspace);
       where +=
           """
-          and (e.event_type<>'STOP_ARRIVED' or exists(select 1 from trip_stops s
-            where s.id=e.stop_id and s.trip_id=e.trip_id and s.workspace_id=:workspace))
-          and (exists(select 1 from trip_stops s where s.trip_id=e.trip_id and s.workspace_id=:workspace and s.status in ('PENDING','ARRIVED'))
-            or e.occurred_at<=(select max(s.completed_at) from trip_stops s where s.trip_id=e.trip_id and s.workspace_id=:workspace))
-          """;
+and (e.event_type<>'STOP_ARRIVED' or exists(select 1 from trip_stops s
+  where s.id=e.stop_id and s.trip_id=e.trip_id and s.workspace_id=:workspace))
+and (exists(select 1 from trip_stops s where s.trip_id=e.trip_id and s.workspace_id=:workspace and s.status in ('PENDING','ARRIVED'))
+  or e.occurred_at<=(select max(s.completed_at) from trip_stops s where s.trip_id=e.trip_id and s.workspace_id=:workspace))
+""";
     }
-    long total =
-        jdbc.queryForObject("select count(*) from trip_events e where " + where, args, Long.class);
+    String countSql = "select count(*) from trip_events e where " + where;
     args.put("limit", page.getPageSize());
     args.put("offset", page.getOffset());
     var rows =
@@ -128,20 +164,11 @@ public class TripReadRepository {
                     r.getObject("source_event_id", UUID.class),
                     r.getObject("actor_user_id", UUID.class),
                     r.getString("description")));
-    return page(rows, total, page);
+    return Pageables.response(rows, page, () -> jdbc.queryForObject(countSql, args, Long.class));
   }
 
   private static Instant instant(ResultSet r, String field) throws SQLException {
     var value = r.getTimestamp(field);
     return value == null ? null : value.toInstant();
-  }
-
-  private static <T> PageResponse<T> page(List<T> rows, long total, Pageable p) {
-    return new PageResponse<>(
-        rows,
-        p.getPageNumber(),
-        p.getPageSize(),
-        total,
-        (int) ((total + p.getPageSize() - 1) / p.getPageSize()));
   }
 }

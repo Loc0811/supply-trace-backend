@@ -3,6 +3,7 @@ package com.supplytrace.modules.production.api;
 import com.supplytrace.modules.production.api.ProductionDtos.*;
 import com.supplytrace.modules.production.application.ProductionService;
 import com.supplytrace.shared.web.PageResponse;
+import com.supplytrace.shared.web.SearchFilters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.*;
@@ -21,8 +22,15 @@ public class ProductionController {
 
   @GetMapping("/production-cycles")
   @PreAuthorize("@authz.isCompanyMember(#companyId)")
-  public PageResponse<CycleView> cycles(@PathVariable UUID companyId, Pageable page) {
-    return production.cycles(companyId, page);
+  public PageResponse<CycleView> cycles(
+      @PathVariable UUID companyId, @ModelAttribute SearchFilters.Cycle filter, Pageable page) {
+    return production.cycles(companyId, filter, page);
+  }
+
+  @GetMapping("/production-cycles/{cycleId}")
+  @PreAuthorize("@authz.isCompanyMember(#companyId)")
+  public CycleView cycle(@PathVariable UUID companyId, @PathVariable UUID cycleId) {
+    return production.cycle(companyId, cycleId);
   }
 
   @PostMapping("/production-cycles")

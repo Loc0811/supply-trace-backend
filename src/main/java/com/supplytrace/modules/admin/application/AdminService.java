@@ -25,19 +25,24 @@ public class AdminService {
   private final ConnectionRevocations revocations;
   private final AuditLogService audit;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<CompanyView> companies(String status, String keyword, Pageable page) {
     return queries.companies(status, keyword, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<UserView> users(String status, String keyword, Pageable page) {
     return queries.users(status, keyword, page);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<AuditView> audits(AuditFilter filter, Pageable page) {
     return queries.audits(filter, page);
+  }
+
+  @Transactional(readOnly = true, timeout = 5)
+  public PageResponse<AuditView> companyAudits(AuditFilter filter, Pageable page) {
+    return queries.companyAudits(filter, page);
   }
 
   @Transactional

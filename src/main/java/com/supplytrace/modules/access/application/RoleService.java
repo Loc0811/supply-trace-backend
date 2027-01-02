@@ -28,8 +28,9 @@ public class RoleService {
   private final CompanyService companies;
   private final WorkspaceService workspaces;
   private final AuditLogService audit;
+  private final com.supplytrace.modules.realtime.application.ConnectionRevocations revocations;
 
-  @Transactional(readOnly = true)
+  @Transactional(readOnly = true, timeout = 5)
   public PageResponse<View> list(boolean company, UUID id, Pageable page) {
     return operations.list(company, company ? id : authz.participation(id), page);
   }
@@ -58,8 +59,10 @@ public class RoleService {
     if (role.getStatus() == RoleStatus.INACTIVE && input.status() == RoleStatus.ACTIVE) {
       validate(company, id, scope, operations.permissions(company, roleId));
     }
+    RoleStatus previousStatus = role.getStatus();
     role.update(input.name(), input.status());
     record(company, id, "ROLE_UPDATED", roleId);
+    if (input.status() != null && input.status() != previousStatus) revocations.changed();
     return view(role, company);
   }
 
@@ -71,6 +74,7 @@ public class RoleService {
     validate(company, id, scope, codes);
     operations.permissions(company, roleId, codes);
     record(company, id, "ROLE_PERMISSIONS_CHANGED", roleId);
+    revocations.changed();
   }
 
   @Transactional
@@ -89,6 +93,7 @@ public class RoleService {
     }
     operations.assign(company, scope, member, roles, actors.current().userId());
     record(company, id, "MEMBER_ROLES_CHANGED", member);
+    revocations.changed();
   }
 
   private UUID lockScope(boolean company, UUID id) {
@@ -126,10 +131,18 @@ public class RoleService {
       companyAssignments.validatePermissions(id, codes);
       return;
     }
+    UUID actorCompany = authz.company().companyId();
     for (String code : codes) {
       if (!queries.validPermission(code, "WORKSPACE"))
         throw new BusinessRuleException("Unknown, inactive or out-of-scope permission.");
       authz.require(queries.withinCeiling(scope, code));
+      if ("WORKSPACE:settings.manage".equals(code)
+          && !workspaces.ownerCompany(id).equals(actorCompany))
+        throw new BusinessRuleException(
+            "Workspace settings permission is reserved for the workspace owner company.");
+      if (!queries.companyHasBundleForPermission(actorCompany, code))
+        throw new BusinessRuleException(
+            "Company does not have the required active bundle for permission: " + code);
     }
   }
 
@@ -139,12 +152,12 @@ public class RoleService {
   }
 
   private View view(Role r, boolean company) {
-    return new View(
-        r.getId(),
-        r.getName(),
-        r.getStatus().name(),
-        r instanceof CompanyRole c && c.isSystemDefault(),
-        operations.permissions(company, r.getId()));
+    boolean isDefaultOwner = r instanceof CompanyRole c && c.isSystemDefault();
+    Set<String> perms =
+        isDefaultOwner
+            ? operations.effectiveOwnerCompanyPermissions(((CompanyRole) r).getCompanyId())
+            : operations.permissions(company, r.getId());
+    return new View(r.getId(), r.getName(), r.getStatus().name(), isDefaultOwner, perms);
   }
 
   private void record(boolean company, UUID id, String action, UUID entity) {

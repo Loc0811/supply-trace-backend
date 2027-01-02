@@ -143,8 +143,8 @@ public class TransportSelectionController {
 
   @GetMapping("/transport-market/trips")
   @PreAuthorize("@tripAccess.canBidTransport()")
-  public PageResponse<MarketView> market(Pageable page) {
-    return selection.market(page);
+  public PageResponse<MarketView> market(@RequestParam(required = false) String q, Pageable page) {
+    return selection.market(q, page);
   }
 
   @GetMapping("/transport-market/invitations")

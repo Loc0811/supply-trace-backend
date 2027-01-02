@@ -53,6 +53,24 @@ public class RateLimitFilter extends OncePerRequestFilter {
         rule = properties.gps();
       }
     }
+    if (group == null
+        && request.getMethod().equals("GET")
+        && (request.getParameterMap().containsKey("q")
+            || request.getParameterMap().containsKey("keyword")
+            || Set.of(
+                    "/api/v1/companies/discover",
+                    "/api/v1/workspaces/discover",
+                    "/api/v1/admin/audit-logs",
+                    "/api/v1/admin/companies",
+                    "/api/v1/admin/users")
+                .contains(path)
+            || path.matches("/api/v1/companies/[^/]+/audit-logs"))) {
+      group = "search";
+      rule = properties.search();
+      var authentication = SecurityContextHolder.getContext().getAuthentication();
+      if (authentication != null && authentication.getPrincipal() instanceof ActorPrincipal actor)
+        identity = actor.userId().toString();
+    }
     if (group != null) {
       var decision = limits.check(group, identity, rule);
       if (!decision.allowed()) {
